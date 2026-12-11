@@ -60,5 +60,36 @@ gleich('PKV: DRV-Zuschuss halber Satz', k3.gesamt, 600 - 87.5, 0.001);
 gleich('Steuerfrei unter dem Grundfreibetrag', V.steuer({ drv: 500, pvw: 300, vbl: 0 }, { drv: 2056, pvw: 2056 }, 80, S, 0.09).gesamt, 0);
 wahr('Größere Renten werden besteuert', V.steuer({ drv: 1500, pvw: 1500, vbl: 300 }, { drv: 2056, pvw: 2056 }, 300, S, 0.09).gesamt > 100);
 
+// Altersvorsorgedepot: Zulage 50 % bis 360 €, 25 % bis 1.800 €, Mindesteigenbeitrag 120 €
+gleich('Zulage 100 € (unter Mindestbeitrag)', V.avZulage(100), 0);
+gleich('Zulage 360 €', V.avZulage(360), 180);
+gleich('Zulage 1.800 €', V.avZulage(1800), 540);
+gleich('Zulage gedeckelt', V.avZulage(5000), 540);
+wahr('Erstattung bei hohem Einkommen > 0', V.avErstattung(95000, 1800, S, 0.09) > 500);
+gleich('Keine Erstattung ohne Einkommen', V.avErstattung(0, 1800, S, 0.09), 0);
+wahr('Bei niedrigem Einkommen reicht die Zulage (keine Zusatzerstattung)', V.avErstattung(14000, 1800, S, 0) < 1);
+// Entnahme: Kapital ist am Ende aufgebraucht
+(function () {
+  var C = 100000, r = 0.05, g = 0.02, nJ = 20, w = V.entnahme(C, r, g, nJ), k = C;
+  for (var i = 0; i < nJ; i++) { k = k * (1 + r) - w * Math.pow(1 + g, i); }
+  gleich('Wachsende Entnahme braucht das Kapital genau auf', k, 0, 0.01);
+})();
+// Depots: mehr Sparrate → mehr Entnahme; ohne Sparen nichts
+(function () {
+  var basis = { geburt: '1980-06-10', heute: new Date(2026, 11, 1), inflation: 0.02, kist: 0, S: S, zvE: 60000,
+    etf: { start: 2027, rendite: 0.06, endalter: 90, basiszins: 0.025, frei: { kapital: 0, sparrate: 0, dynamik: 0, kosten: 0.002 }, av: { aktiv: 'nein' } } };
+  var leer = V.depots(basis, 67);
+  gleich('Ohne Sparen keine Entnahme', leer.frei.monatBrutto, 0);
+  var b2 = JSON.parse(JSON.stringify(basis)); b2.heute = basis.heute; b2.S = S; b2.etf.frei.sparrate = 500;
+  var b3 = JSON.parse(JSON.stringify(b2)); b3.heute = basis.heute; b3.S = S; b3.etf.frei.sparrate = 1000;
+  var d2 = V.depots(b2, 67), d3 = V.depots(b3, 67);
+  wahr('Doppelte Sparrate ≈ doppelte Entnahme', Math.abs(d3.frei.monatBrutto / d2.frei.monatBrutto - 2) < 0.05);
+  wahr('Steuer auf Entnahmen kleiner als Entnahme', d2.frei.monatSteuer >= 0 && d2.frei.monatSteuer < d2.frei.monatBrutto * 0.3);
+  var b4 = JSON.parse(JSON.stringify(basis)); b4.heute = basis.heute; b4.S = S; b4.etf.av = { aktiv: 'ja', eigen: 1800, kosten: 0.005, reinvest: 'nein' };
+  var d4 = V.depots(b4, 67);
+  wahr('Altersvorsorgedepot: Auszahlung ab 67, Kapital > Summe der Eigenbeiträge real', d4.av.alter === 67 && d4.av.kapital > 1800 * 20);
+  wahr('Altersvorsorgedepot frühestens mit 65', V.depots(b4, 62).av.alter === 65);
+})();
+
 console.log('\n' + (n - fehler) + ' von ' + n + ' Prüffällen bestanden');
 process.exit(fehler ? 1 : 0);

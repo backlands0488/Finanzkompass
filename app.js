@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.13.1';
+  var APP_VERSION = '1.14.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -139,7 +139,10 @@
       pvw: { bisher62: 0, standJahr: new Date().getFullYear() - 1, quote: 0.1, mehr: 0, uef1: 1.178, ueberschuss: 0.005, nach62: 'ja' },
       drv: { ep: 0, anpassung: 0.02 },
       vbl: { vp: 0, wartezeit: 'offen' },
-      kv: { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 4.2, pkv: 0 }
+      kv: { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 4.2, pkv: 0 },
+      etf: { start: 2027, rendite: 0.06, endalter: 90, basiszins: 0.025,
+        frei: { kapital: 0, sparrate: 0, dynamik: 0.02, kosten: 0.002 },
+        av: { aktiv: 'ja', eigen: 1800, kosten: 0.005, reinvest: 'ja' } }
     };
   }
   function migrate(d) {
@@ -147,7 +150,8 @@
     Object.keys(base).forEach(function (k) { if (d[k] == null) d[k] = base[k]; });
     d.settings = Object.assign(base.settings, d.settings);
     d.hochrechnung = Object.assign(base.hochrechnung, d.hochrechnung);
-    ['pvw', 'drv', 'vbl', 'kv'].forEach(function (k) { d.vorsorge[k] = Object.assign(base.vorsorge[k], d.vorsorge[k]); });
+    ['pvw', 'drv', 'vbl', 'kv', 'etf'].forEach(function (k) { d.vorsorge[k] = Object.assign(base.vorsorge[k], d.vorsorge[k]); });
+    ['frei', 'av'].forEach(function (k) { d.vorsorge.etf[k] = Object.assign(base.vorsorge.etf[k], d.vorsorge.etf[k]); });
     d.vorsorge = Object.assign(base.vorsorge, d.vorsorge);
     return d;
   }
@@ -2042,8 +2046,19 @@
         uef1: nz(v.pvw.uef1) || 1, ueberschuss: nz(v.pvw.ueberschuss), nach62: v.pvw.nach62 !== 'nein' },
       drv: { ep: nz(v.drv.ep), anpassung: nz(v.drv.anpassung), rentenwert: 42.52 },
       vbl: { vp: nz(v.vbl.vp), wartezeit: v.vbl.wartezeit },
-      kv: { status: v.kv.status, kv: nz(v.kv.kv), zb: nz(v.kv.zb), pv: nz(v.kv.pv), pkv: nz(v.kv.pkv), freibetrag: 197.75 }
+      kv: { status: v.kv.status, kv: nz(v.kv.kv), zb: nz(v.kv.zb), pv: nz(v.kv.pv), pkv: nz(v.kv.pkv), freibetrag: 197.75 },
+      etf: { start: +v.etf.start || 2027, rendite: nz(v.etf.rendite), endalter: nz(v.etf.endalter) || 90, basiszins: nz(v.etf.basiszins),
+        frei: { kapital: nz(v.etf.frei.kapital), sparrate: nz(v.etf.frei.sparrate), dynamik: nz(v.etf.frei.dynamik), kosten: nz(v.etf.frei.kosten) },
+        av: { aktiv: v.etf.av.aktiv, eigen: nz(v.etf.av.eigen), kosten: nz(v.etf.av.kosten), reinvest: v.etf.av.reinvest } },
+      zvE: vorsorgeZvE()
     };
+  }
+  // zu versteuerndes Einkommen des laufenden Jahres (für die Steuererstattung aus dem Altersvorsorgedepot), je Render einmal
+  var zvECache = { t: 0, v: 0 };
+  function vorsorgeZvE() {
+    var now = Date.now();
+    if (now - zvECache.t > 2000) { try { zvECache.v = auswertung(new Date().getFullYear()).R.zvE || 0; } catch (e) { zvECache.v = 0; } zvECache.t = now; }
+    return zvECache.v;
   }
   function monatJahr(d) { return MONATE[d.getMonth()] + ' ' + d.getFullYear(); }
   function viewAlter() {
@@ -2058,12 +2073,12 @@
     var nom = v.ansicht === 'nominal', f = function (x, faktor) { return nom ? x * faktor : x; };
     var fv = r.voll.faktorNominal;
     // Ergebnis
-    h += '<div class="card hero">' + kopf('Was bleibt dir im Alter?', 'Summe aus Versorgungswerk, gesetzlicher Rente und VBL, abzüglich Kranken- und Pflegeversicherung (als Rentner in der KVdR: auf die gesetzliche Rente die Hälfte, auf Versorgungswerk und VBL der volle Beitrag) und Einkommensteuer. „Heute“ heißt: in heutiger Kaufkraft bei ' + pct(D.settings.inflation) + ' Inflation. Gesetzliche Rente und VBL beginnen frühestens mit 67.', 'So wird gerechnet') +
+    h += '<div class="card hero">' + kopf('Was bleibt dir im Alter?', 'Summe aus Versorgungswerk, gesetzlicher Rente, VBL und deinen Depots, abzüglich Kranken- und Pflegeversicherung (als Rentner in der KVdR: auf die gesetzliche Rente die Hälfte, auf Versorgungswerk und VBL der volle Beitrag) und Einkommensteuer. „Heute“ heißt: in heutiger Kaufkraft bei ' + pct(D.settings.inflation) + ' Inflation. Gesetzliche Rente und VBL beginnen frühestens mit 67.', 'So wird gerechnet') +
       '<div class="seg" style="margin-bottom:10px"><button data-act="vs-ansicht" data-v="real" aria-pressed="' + !nom + '">In heutigem Geld</button><button data-act="vs-ansicht" data-v="nominal" aria-pressed="' + nom + '">Nominal</button></div>' +
       '<div class="gross">' + eur(f(r.voll.netto, fv)) + ' <small>im Monat ab ' + monatJahr(r.drv.beginn) + '</small></div>' +
       '<div class="pills"><span>Brutto <b>' + eur(f(r.voll.brutto, fv)) + '</b></span><span>Kranken-/Pflegevers. <b>−' + eur(f(r.voll.kvpv, fv)) + '</b></span><span>Steuer <b>' + (r.voll.steuer >= 0.5 ? '−' : '') + eur(f(r.voll.steuer, fv)) + '</b></span></div>' +
       (r.voll.freigrenze ? '<p class="satz small">Versorgungswerk und VBL liegen zusammen unter der Freigrenze (197,75 € in heutigem Geld) – darauf fallen keine Kranken- und Pflegebeiträge an.</p>' : '') +
-      (r.frueh ? '<p class="satz small">Von ' + monatJahr(r.pvw.beginn) + ' bis zur gesetzlichen Rente: nur Versorgungswerk, ' + eur(f(r.frueh.brutto, r.frueh.faktorNominal)) + ' brutto im Monat.</p>' : '') +
+      (r.frueh ? '<p class="satz small">Von ' + monatJahr(r.pvw.beginn) + ' bis zur gesetzlichen Rente: Versorgungswerk' + (r.frueh.renten.frei ? ' und freies Depot' : '') + ', ' + eur(f(r.frueh.brutto, r.frueh.faktorNominal)) + ' brutto im Monat.</p>' : '') +
       '<p class="muted small" style="margin:12px 0 4px">Versorgungswerk ab … Jahren</p><div class="jahrchips">' +
       [62, 63, 64, 65, 66, 67, 68, 69, 70].map(function (a) { var x = Vorsorge.rechne(E, a); return '<button data-act="vs-alter" data-a="' + a + '" aria-pressed="' + (a === A) + '"><span>' + a + '</span><b>' + eur(f(x.voll.netto, x.voll.faktorNominal)) + '</b></button>'; }).join('') + '</div></div>';
 
@@ -2081,6 +2096,18 @@
       'Entgeltpunkte × aktueller Rentenwert (42,52 € seit 1.7.2026), jährlich angepasst mit ' + pct(nz(v.drv.anpassung)) + '. Regelaltersrente mit 67; für jeden Monat späteren Beginn 0,5 % Zuschlag. Eine vorzeitige Rente setzt 35 Versicherungsjahre voraus.');
     h += teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Kein Anspruch – keine Rente eingerechnet.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Anspruch bei der VBL klären</b>' : '')),
       'Betriebsrente der VBLklassik: Versorgungspunkte × 4 € Messbetrag, Beginn mit der gesetzlichen Rente. Voraussetzung sind 60 Umlage-/Beitragsmonate (§ 34 VBL-Satzung). Weniger Monate reichen, soweit die Anwartschaft nach dem Betriebsrentengesetz unverfallbar ist (in der Regel: Pflichtversicherung mindestens 3 Jahre, Ausscheiden ab 2018 mit mindestens 21 Jahren) – das bestätigt die VBL. Bis zum Rentenbeginn steigt die Rente nicht und verliert daher an Kaufkraft; im Bezug steigt sie jährlich um 1 %.');
+    var dp = r.depots, et = v.etf;
+    if (dp) {
+      var avAn = et.av.aktiv !== 'nein';
+      h += teil('Altersvorsorgedepot', avAn ? dp.av.monatBrutto : 0, fv,
+        avAn ? 'ab ' + dp.av.alter + ' bis ' + dp.endalter + ' · Kapital dann ' + eur(dp.av.kapital) + ' (heute)<br>Du zahlst ' + eur(dp.av.eigen / 12) + ' im Monat, der Staat legt ' + eur(dp.av.zulage / 12) + ' Zulage dazu' +
+          (dp.av.erstattung ? ', das Finanzamt erstattet zusätzlich etwa ' + eur(dp.av.erstattung / 12) + (et.av.reinvest !== 'nein' ? ' (fließt ins freie Depot)' : '') : '') : 'nicht eingeplant',
+        'Gefördertes Depot ab 2027 (Altersvorsorgereformgesetz). Zulage 50 % auf die ersten 360 € und 25 % bis 1.800 € Eigenbeitrag (höchstens 540 €), dazu Sonderausgabenabzug bis 1.800 € + Zulage; das Finanzamt erstattet, was über die Zulage hinaus Steuer spart. Ansparen bis unter 67, Auszahlung frühestens mit 65 als Auszahlplan (mindestens bis 85), voll steuerpflichtig. Vorzeitige Entnahme kostet die Förderung (außer für eine selbst genutzte Immobilie). Annahme: als Rentner in der KVdR keine Kranken-/Pflegebeiträge darauf (wie bei Riester).');
+      h += teil('Freies ETF-Depot', dp.frei.monatBrutto, r.frueh ? r.frueh.faktorNominal : fv,
+        nz(et.frei.sparrate) || nz(et.frei.kapital) ? 'ab ' + (dp.frei.beginnJahr - +v.geburt.slice(0, 4)) + ' bis ' + dp.endalter + ' · Kapital dann ' + eur(dp.frei.kapital) + ' (heute)<br>Sparrate ' + eur(nz(et.frei.sparrate)) + ' im Monat · Steuer auf Entnahmen etwa ' + eur(dp.frei.monatSteuer) + ' im Monat'
+          : 'Trag unter „Depots – Angaben“ deine Sparrate ein.',
+        'Aktien-ETF ohne Förderung, jederzeit verfügbar. Jährlich Vorabpauschale (70 % des Basiszinses, höchstens der Wertzuwachs; Teilfreistellung 30 %; Sparerpauschbetrag 1.000 €), die Steuer wird aus dem Depot bezahlt. Ab Rentenbeginn eine mit der Inflation steigende Entnahme bis zum Endalter; versteuert wird nur der Gewinnanteil mit Abgeltungsteuer (inkl. Soli und Kirchensteuer).');
+    }
     h += '</div>';
 
     // Eingaben
@@ -2096,6 +2123,19 @@
     h += gruppeKarte('vs-vbl', 'VBL – Angaben', String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte · Anspruch ' + ({ ja: 'ja', nein: 'nein', offen: 'offen' })[v.vbl.wartezeit],
       '<div class="fzgruppe">' + feldZeile('vorsorge.vbl.vp', v.vbl.vp, 'Versorgungspunkte') +
       '<label class="fz"><span>Anspruch auf Betriebsrente<small>60 Monate erfüllt oder Anwartschaft unverfallbar</small></span><select data-bind="vorsorge.vbl.wartezeit">' + [['ja', 'ja'], ['nein', 'nein'], ['offen', 'weiß nicht']].map(function (o) { return '<option value="' + o[0] + '"' + (v.vbl.wartezeit === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>');
+    if (dp) {
+      var sel = function (pfad, wert, opts) { return '<select data-bind="' + pfad + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (wert === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
+      var pz = function (pfad, wert, label, step) { return '<label class="fz"><span>' + label + '</span><input type="number" step="' + (step || 0.1) + '" data-bindpct="' + pfad + '" value="' + Math.round(nz(wert) * 10000) / 100 + '"></label>'; };
+      h += gruppeKarte('vs-depots', 'Depots – Angaben', (et.av.aktiv !== 'nein' ? 'Altersvorsorgedepot ' + eur(nz(et.av.eigen)) + '/Jahr · ' : '') + 'freies Depot ' + eur(nz(et.frei.sparrate)) + '/Monat · Rendite ' + pct(nz(et.rendite)),
+        '<h3>Altersvorsorgedepot</h3><div class="fzgruppe"><label class="fz"><span>Einplanen</span>' + sel('vorsorge.etf.av.aktiv', et.av.aktiv, [['ja', 'ja'], ['nein', 'nein']]) + '</label>' +
+        feldZeile('vorsorge.etf.av.eigen', et.av.eigen, 'Eigenbeitrag (€/Jahr)', 'gefördert bis 1.800 €') + pz('vorsorge.etf.av.kosten', et.av.kosten, 'Kosten % p. a.', 0.05) +
+        '<label class="fz"><span>Steuererstattung ins freie Depot</span>' + sel('vorsorge.etf.av.reinvest', et.av.reinvest, [['ja', 'ja'], ['nein', 'nein']]) + '</label></div>' +
+        '<h3>Freies ETF-Depot</h3><div class="fzgruppe">' + feldZeile('vorsorge.etf.frei.kapital', et.frei.kapital, 'Startkapital (€)') + feldZeile('vorsorge.etf.frei.sparrate', et.frei.sparrate, 'Sparrate (€/Monat)') +
+        pz('vorsorge.etf.frei.dynamik', et.frei.dynamik, 'Sparrate steigt % p. a.') + pz('vorsorge.etf.frei.kosten', et.frei.kosten, 'Kosten (TER) % p. a.', 0.05) + '</div>' +
+        '<h3>Für beide</h3><div class="fzgruppe">' + pz('vorsorge.etf.rendite', et.rendite, 'Rendite vor Kosten % p. a. (nominal)', 0.25) + pz('vorsorge.etf.basiszins', et.basiszins, 'Basiszins Vorabpauschale %', 0.1) +
+        feldZeile('vorsorge.etf.endalter', et.endalter, 'Entnahme bis Alter') + feldZeile('vorsorge.etf.start', et.start, 'Sparbeginn (Jahr)') + '</div>' +
+        '<p class="muted small">Die Steuererstattung berechnet die App aus deinem zu versteuernden Einkommen ' + new Date().getFullYear() + ' (' + eur(vorsorgeZvE()) + '), bei ähnlichem Einkommen gleich bleibend.</p>');
+    }
     var kvs = { kvdr: 'Rentner in der KVdR', freiwillig: 'freiwillig gesetzlich', pkv: 'privat versichert' };
     h += gruppeKarte('vs-annahmen', 'Annahmen', kvs[v.kv.status] + ' · Inflation ' + pct(D.settings.inflation),
       '<div class="row">' + geb + '</div><div class="fzgruppe">' +

@@ -104,6 +104,10 @@
       var kvBasis = kv.status === 'kvdr' ? r.pvw + Math.max(0, r.vbl - fb) : vers;
       kvBetrag += kvBasis * (sKV + sZB); pvBetrag += vers * sPV;
     }
+    if (kv.status === 'freiwillig') {
+      var kap = (r.av || 0) + (r.freiGewinn || 0);   // Altersvorsorgedepot voll, freies Depot nur der Gewinnanteil
+      kvBetrag += kap * (Math.max(0, sKV - 0.006) + sZB); pvBetrag += kap * sPV;
+    }
     return { kv: kvBetrag, pv: pvBetrag, zuschuss: 0, gesamt: kvBetrag + pvBetrag, freigrenze: frei };
   }
 
@@ -111,10 +115,78 @@
    * r: Renten/Monat; beginn: {drv, pvw} Jahre; abzug: KV/PV/Monat; S: Steuer-Modul; kist: Satz */
   function steuer(r, jahre, abzug, S, kist) {
     if (!S) return { est: 0, soli: 0, kist: 0, gesamt: 0 };
-    var einkuenfte = 12 * (r.drv * besteuerungsanteil(jahre.drv) + r.pvw * besteuerungsanteil(jahre.pvw) + r.vbl);
+    var einkuenfte = 12 * (r.drv * besteuerungsanteil(jahre.drv) + r.pvw * besteuerungsanteil(jahre.pvw) + r.vbl + (r.av || 0));
     var zvE = Math.max(0, einkuenfte - (einkuenfte > 0 ? 102 : 0) - 36 - 12 * abzug);
     var est = S.tarif2026(zvE), soli = S.soli(est, false, S.parameter(2026, 0)), ks = est * (kist || 0);
     return { zvE: zvE, est: est / 12, soli: soli / 12, kist: ks / 12, gesamt: (est + soli + ks) / 12 };
+  }
+
+  // ---------------------------------------------------------------- Depots: Altersvorsorgedepot und freies Aktien-ETF-Depot
+  // Zulage zum Altersvorsorgedepot (Altersvorsorgereformgesetz, ab 2027): 50 % bis 360 €, 25 % bis 1.800 €, Mindesteigenbeitrag 120 €
+  function avZulage(eigen) {
+    if (eigen < 120) return 0;
+    return 0.5 * Math.min(eigen, 360) + 0.25 * Math.max(0, Math.min(eigen, 1800) - 360);
+  }
+  /* Zusätzliche Steuererstattung über den Sonderausgabenabzug (Günstigerprüfung): Abzug bis 1.800 € + Zulage.
+   * ESt-Ersparnis über der Zulage plus Ersparnis bei Soli und Kirchensteuer (dort wirkt der Abzug immer). */
+  function avErstattung(zvE, eigen, S, kist) {
+    if (!S || !zvE || eigen < 120) return 0;
+    var z = avZulage(eigen), sa = Math.min(eigen, 1800) + z, p = S.parameter(2026, 0);
+    var e1 = S.tarif2026(zvE), e2 = S.tarif2026(Math.max(0, zvE - sa));
+    var dEst = e1 - e2, dSoli = S.soli(e1, false, p) - S.soli(e2, false, p), dKist = dEst * (kist || 0);
+    return Math.max(0, dEst - z) + dSoli + dKist;
+  }
+  // Wachsende Rente (Inflation g) aus Kapital C über n Jahre bei Rendite r: erste Jahreszahlung
+  function entnahme(C, r, g, n) {
+    if (C <= 0 || n <= 0) return 0;
+    if (Math.abs(r - g) < 1e-9) return C * (1 + r) / n;
+    return C * (r - g) / (1 - Math.pow((1 + g) / (1 + r), n));
+  }
+  /* Simulation Jahr für Jahr (nominal), Ergebnis in heutiger Kaufkraft.
+   * d: { start (Jahr), rendite, inflation, endalter, basiszins, kist,
+   *      frei: { kapital, sparrate (Monat), dynamik, kosten }, av: { aktiv, eigen (Jahr), kosten, reinvest },
+   *      zvE (heute, für die Erstattung), S } */
+  function depots(e, A) {
+    var d = e.etf, S = e.S, heute = e.heute || new Date(), hj = heute.getFullYear();
+    var gj = datum(e.geburt).getFullYear(), Y0 = Math.max(d.start || hj, hj);
+    var infl = e.inflation || 0, rend = d.rendite || 0, endalter = Math.max(85, d.endalter || 90);
+    var abg = S ? S.abgeltungSatz(e.kist || 0) : 0.26375;
+    var freiStart = gj + Math.max(62, A), avAlter = Math.min(70, Math.max(65, A)), avStart = gj + avAlter;
+    var F = d.frei || {}, AV = d.av || {};
+    var V = F.kapital || 0, einstand = V, vpSumme = 0, W = 0;
+    var avAktiv = AV.aktiv !== false && AV.aktiv !== 'nein', eigen = avAktiv ? Math.min(AV.eigen || 0, 6840) : 0;
+    var zulage = avAktiv ? avZulage(Math.min(eigen, 1800)) : 0, erst = avAktiv ? avErstattung(e.zvE, Math.min(eigen, 1800), S, e.kist) : 0;
+    var nachzahlung = 0, steuerVP = 0;
+    for (var y = Y0; y < Math.max(freiStart, avStart); y++) {
+      var alter = y - gj;
+      if (y < freiStart) {
+        var rate = 12 * (F.sparrate || 0) * Math.pow(1 + (F.dynamik || 0), y - Y0) + nachzahlung;
+        var v0 = V + rate; einstand += rate;
+        var v1 = v0 * (1 + rend - (F.kosten || 0));
+        // Vorabpauschale (§ 18 InvStG): 70 % des Basiszinses, höchstens der Wertzuwachs; Teilfreistellung 30 %, Sparerpauschbetrag 1.000 €
+        var vp = Math.min(v0 * (d.basiszins || 0) * 0.7, Math.max(0, v1 - v0));
+        var st = Math.max(0, vp * 0.7 - 1000) * abg;
+        V = v1 - st; vpSumme += vp; steuerVP += st;
+      }
+      nachzahlung = 0;
+      if (avAktiv && y < avStart && alter < 67) {
+        W = (W + eigen + zulage) * (1 + rend - (AV.kosten || 0));
+        if (AV.reinvest !== 'nein' && AV.reinvest !== false) nachzahlung = erst; // Erstattung kommt im Folgejahr, geht ins freie Depot
+      } else if (W > 0 && y < avStart) W = W * (1 + rend - (AV.kosten || 0));
+    }
+    var real = function (betrag, jahr) { return betrag / Math.pow(1 + infl, Math.max(0, jahr - hj)); };
+    // Freies Depot: wachsende Entnahme bis zum Endalter, versteuert wird der Gewinnanteil (Teilfreistellung 30 %)
+    var rF = rend - (F.kosten || 0), nF = endalter - Math.max(62, A);
+    var wF = entnahme(V, rF, infl, nF), gewinnAnteil = V > 0 ? Math.max(0, V - einstand - vpSumme) / V : 0;
+    var stF = Math.max(0, wF * gewinnAnteil * 0.7 - 1000) * abg;
+    // Altersvorsorgedepot: Auszahlplan bis zum Endalter (mindestens 85), voll steuerpflichtig (in der Gesamtrechnung)
+    var rA = rend - (AV.kosten || 0), wA = entnahme(W, rA, infl, endalter - avAlter);
+    return {
+      frei: { kapital: real(V, freiStart), beginnJahr: freiStart, monatBrutto: real(wF, freiStart) / 12, monatSteuer: real(stF, freiStart) / 12,
+        monatGewinn: real(wF * gewinnAnteil, freiStart) / 12, einstand: real(einstand, freiStart), vorabSteuer: steuerVP },
+      av: { kapital: real(W, avStart), beginnJahr: avStart, alter: avAlter, monatBrutto: real(wA, avStart) / 12, zulage: zulage, erstattung: erst, eigen: eigen },
+      endalter: endalter
+    };
   }
 
   /* Gesamtrechnung für Rentenbeginn mit A Jahren (PVW). DRV und VBL beginnen mit max(A, 67).
@@ -128,20 +200,26 @@
     // für die nominale Anzeige liefert jede Phase ihren Umrechnungsfaktor.
     var defl = function (d) { var j = (d - heute) / (365.25 * 864e5); return 1 / Math.pow(1 + (e.inflation || 0), Math.max(0, j)); };
     var brutto = { pvw: P.monat * defl(P.beginn), drv: R.monat * defl(R.beginn), vbl: V.monat * defl(V.beginn) };
+    var dep = e.etf ? depots(e, A) : null;
     var phase = function (mitGesetzlich) {
       var ab = mitGesetzlich ? R.beginn : P.beginn;
-      var r = { pvw: brutto.pvw, drv: mitGesetzlich ? brutto.drv : 0, vbl: mitGesetzlich ? brutto.vbl : 0 };
+      var r = { pvw: brutto.pvw, drv: mitGesetzlich ? brutto.drv : 0, vbl: mitGesetzlich ? brutto.vbl : 0, frei: 0, av: 0, freiGewinn: 0 };
+      if (dep) {
+        r.frei = dep.frei.monatBrutto; r.freiGewinn = dep.frei.monatGewinn;
+        if (ab.getFullYear() >= dep.av.beginnJahr) r.av = dep.av.monatBrutto;
+      }
       var k = kvpv(r, e.kv || {}), st = steuer(r, { drv: R.beginn.getFullYear(), pvw: P.beginn.getFullYear() }, k.gesamt, e.S, e.kist);
-      var b = r.pvw + r.drv + r.vbl;
+      if (dep) st.gesamt += dep.frei.monatSteuer;   // Abgeltungsteuer auf Entnahmen aus dem freien Depot
+      var b = r.pvw + r.drv + r.vbl + r.frei + r.av;
       return { ab: ab, renten: r, brutto: b, kvpv: k.gesamt, freigrenze: !!k.freigrenze, steuer: st.gesamt, netto: b - k.gesamt - st.gesamt, faktorNominal: 1 / defl(ab) };
     };
     var voll = phase(true), frueh = P.beginn < R.beginn ? phase(false) : null;
-    return { A: A, pvw: P, drv: R, vbl: V, brutto: brutto, voll: voll, frueh: frueh };
+    return { A: A, pvw: P, drv: R, vbl: V, brutto: brutto, depots: dep, voll: voll, frueh: frueh };
   }
 
   return {
     PVW_BF: PVW_BF, PVW_ZUSCHLAG: PVW_ZUSCHLAG, hoechstbeitrag: hoechstbeitrag, rentenbeginn: rentenbeginn,
     pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
-    besteuerungsanteil: besteuerungsanteil, rechne: rechne
+    besteuerungsanteil: besteuerungsanteil, avZulage: avZulage, avErstattung: avErstattung, entnahme: entnahme, depots: depots, rechne: rechne
   };
 });
