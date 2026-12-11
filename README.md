@@ -53,3 +53,13 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 ## Dateien
 
 `index.html`, `styles.css`, `app.js` (Oberfläche und Auswertung), `steuer.js` (Steuer-Engine), `sw.js` (Offline-Betrieb), `manifest.webmanifest`, `icons/`.
+
+## Neu in 1.12.0
+- **Datenschutz:** Zahlungen von Patient·innen (Ausfallhonorar, Privat/Selbstzahler, Zahlungen auf eigene Rechnungen „Rechnung JJJJ-NNN“) werden beim Import und nachträglich pseudonymisiert (Name, IBAN, Zweck). Regeln mit diesen Namen werden entfernt. Abschaltbar unter Einstellungen → Datenschutz.
+- **Rechengrößen 2027:** BBG KV 76.500 €, RV 106.200 € (SV-Rechengrößenverordnung 2027). PVW-Regelbeitrag und KV/PV-Höchstbeitrag werden in „Demnächst“ und in der Planung für 2027 hochgerechnet; Höchstbetrag Altersvorsorge 2027 voraussichtlich 32.308 €.
+- **Fahrtkosten:** Rechner für Wege Wohnung–Praxis (0,38 €/km ab dem 1. km, ab 2026) und Dienstreisen (0,30 €/km + 14 € Verpflegung über 8 Std.).
+- **Anlagegüter:** Art „Computer/Software: sofort“ (Abschreibung im Kaufjahr) und „Nicht abschreibbar“ (z. B. reiner Kassensitz).
+- **Zwischenstände:** Vor dem Ersetzen von Daten (Wiederherstellen, Datendatei, Alle Buchungen löschen) merkt sich die App die letzten 5 Stände.
+- **§ 11 EStG:** „Abschlag Dezember JJJJ“ im Januar (bis 10.1.) erhält beim Import automatisch das Vorjahr als Steuerjahr; Hinweis bei abweichendem Steuerjahr außerhalb 22.12.–10.1.
+- **Umsatzsteuer:** Zähler für Lehre/Supervision und sonstige Einnahmen gegen die Kleinunternehmergrenze (25.000 €).
+- **Prüffälle:** `node tests/steuer.test.js` prüft Tarif 2026, Soli, Abgeltungsteuer und Parameter.

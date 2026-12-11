@@ -6,7 +6,31 @@
 
   // ---------------------------------------------------------------- Grundlagen
   var STORE_KEY = 'finanzkompass.v1';
-  var APP_VERSION = '1.11.0';
+
+  // Sozialversicherungs-Rechengrößen je Jahr (Beitragsbemessungsgrenzen KV und RV, Jahreswerte).
+  // 2027: Sozialversicherungs-Rechengrößenverordnung 2027 (Bundesrat 20.11.2026).
+  var RECHENGROESSEN = { 2025: { bbgKV: 66150, bbgRV: 96600 }, 2026: { bbgKV: 69750, bbgRV: 101400 }, 2027: { bbgKV: 76500, bbgRV: 106200 } };
+  var RG_LETZTES = 2027;
+  // Jahresbeitrag auf ein späteres Jahr übertragen: PVW-Regelbeitrag hängt am GRV-Höchstbeitrag;
+  // KV/PV nur, wenn schon der Höchstbeitrag gezahlt wird (dann wächst er mit der Bemessungsgrenze).
+  function beitragFuerJahr(kat, betragJahr, von, nach) {
+    var a = RECHENGROESSEN[von], b = RECHENGROESSEN[nach];
+    if (!a || !b || von === nach || !betragJahr) return null;
+    if (kat === 'pvw') return betragJahr * b.bbgRV / a.bbgRV;
+    if (kat === 'kvpv' && Math.abs(betragJahr) >= a.bbgKV * 0.19) return betragJahr * b.bbgKV / a.bbgKV;
+    return null;
+  }
+
+  // Datenschutz: Zahlungen von Patient·innen verraten eine Behandlung. Name, IBAN und Zweck werden ersetzt.
+  var PATIENT = 'Patient·in';
+  var RE_RECHNUNG = /rechnung\s*(?:nr\.?\s*)?(\d{4})\s*[-\/]\s*(\d{1,4})/i;
+  // Patientenzahlungen und Zahlungen auf eigene Rechnungen (z. B. Supervision, Selbsterfahrung) – nicht KVN, Untermiete
+  function istPatientenzahlung(b) {
+    if (!(b.betrag > 0) || b.pseudonym) return false;
+    if (b.kat === 'ausfall' || b.kat === 'privat') return true;
+    return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
+  }
+  var APP_VERSION = '1.12.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -135,6 +159,7 @@
 
   var speicherTimer = null;
   function save(ohneRender) {
+    datenschutzPass();
     D.meta.geaendert = new Date().toISOString();
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(D));
@@ -166,6 +191,31 @@
   }
   function idbSet(k, v) { return idb().then(function (db) { return new Promise(function (res) { var t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; }); }); }
   function idbGet(k) { return idb().then(function (db) { return new Promise(function (res) { var r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = function () { res(r.result); }; r.onerror = function () { res(null); }; }); }); }
+  function datenschutzPass() {
+    if (!D || D.settings.pseudonym === false) return 0;
+    var weg = {}, n = 0;
+    D.buchungen.forEach(function (b) {
+      if (!istPatientenzahlung(b)) return;
+      if (!b.importKey) b.importKey = importSchluessel(b); // Duplikaterkennung bleibt beim Rohwert
+      var nm = String(b.gegenpartei || '').trim().toLowerCase(), ib = normIBAN(b.iban);
+      if (nm && ['patient', 'patient·in', 'klient·in'].indexOf(nm) < 0) weg[nm] = 1;
+      if (ib) weg[ib.toLowerCase()] = 1;
+      var m = RE_RECHNUNG.exec(b.text || '');
+      b.gegenpartei = (!b.kat || b.kat === 'ausfall' || b.kat === 'privat') ? PATIENT : 'Klient·in';
+      b.iban = ''; b.text = m ? 'Rechnung ' + m[1] + '-' + m[2] : ''; b.pseudonym = true; n++;
+    });
+    if (n) D.regeln = D.regeln.filter(function (r) { var m = String(r.muster || '').trim().toLowerCase(); return !weg[m] && !weg[m.replace(/\s/g, '')]; });
+    return n;
+  }
+  // Automatische Zwischenstände (letzte 5) vor jedem Ersetzen der Daten
+  function zwischenstandSichern(grund) {
+    if (!D || !D.buchungen.length) return Promise.resolve();
+    return idbGet('zwischenstaende').then(function (l) {
+      l = (l || []).slice(0, 4);
+      l.unshift({ t: new Date().toISOString(), grund: grund, n: D.buchungen.length, daten: JSON.stringify(D) });
+      return idbSet('zwischenstaende', l);
+    }).catch(function () {});
+  }
   function idbDel(k) { return idb().then(function (db) { return new Promise(function (res) { var t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; }); }); }
 
   function dateiSchreiben() {
@@ -199,6 +249,7 @@
         var lokalLeer = !D.buchungen.length;
         if (lokalLeer || confirm('Die Datei enthält Daten vom ' + new Date(inhalt.meta.geaendert).toLocaleString('de-DE') +
           '. Sollen diese die Daten im Browser ersetzen?\n\nAbbrechen = Browser-Daten in die Datei schreiben.')) {
+          zwischenstandSichern('vor dem Laden einer Datendatei');
           D = inhalt;
           localStorage.setItem(STORE_KEY, JSON.stringify(D));
         }
@@ -214,6 +265,7 @@
       return dateiLesen(fileHandle).then(function (inhalt) {
         if (inhalt && inhalt.meta && inhalt.meta.geaendert > D.meta.geaendert) {
           if (confirm('Die Datei ist neuer (' + new Date(inhalt.meta.geaendert).toLocaleString('de-DE') + ') als die Browser-Daten. Datei laden?')) {
+            zwischenstandSichern('vor dem Laden einer neueren Datendatei');
             D = inhalt; localStorage.setItem(STORE_KEY, JSON.stringify(D));
           }
         }
@@ -242,7 +294,8 @@
   function afaFuer(an, Y) {
     var k = nz(an.kosten); if (!an.datum || !k) return 0;
     var y0 = +an.datum.slice(0, 4), m0 = +an.datum.slice(5, 7) - 1;
-    if (an.gwg) return y0 === Y ? k : 0;
+    if (an.typ === 'keine') return 0;                          // nicht abschreibbar (z. B. Kassensitz ohne Patientenstamm)
+    if (an.gwg || an.typ === 'digital') return y0 === Y ? k : 0; // GWG bzw. Computer/Software: im Kaufjahr voll
     var nd = Math.max(1, nz(an.nd) || 1);
     var start = y0 * 12 + m0, ende = start + nd * 12, ys = Y * 12, ye = ys + 12;
     var monate = Math.max(0, Math.min(ye, ende) - Math.max(ys, start));
@@ -436,6 +489,11 @@
         if (!f.k) return;
         var v = nz(basis[f.k]);
         if (f.w) v = Math.round(v * Math.pow(1 + nz(sz.wachstum[f.w]), n) * 100) / 100;
+        // PVW und KV/PV-Höchstbeitrag: bis zum letzten bekannten Jahr aus den Rechengrößen, danach mit der Steigerungsrate
+        if ((f.k === 'pvw' || f.k === 'kvpv') && ys[0] < RG_LETZTES) {
+          var bek = Math.min(y, RG_LETZTES), b0 = beitragFuerJahr(f.k, nz(basis[f.k]), ys[0], bek);
+          if (b0 !== null) v = Math.round(b0 * Math.pow(1 + nz(sz.wachstum[f.w]), y - bek) * 100) / 100;
+        }
         ziel[f.k] = v;
       });
       sz.jahre[y] = ziel;
@@ -506,6 +564,20 @@
     return null;
   }
   function normIBAN(s) { return String(s || '').replace(/\s/g, '').toUpperCase(); }
+  // § 11 EStG: regelmäßige Zahlung kurz nach/vor dem Jahreswechsel, deren Zweck den Dezember bzw. Januar nennt
+  // (z. B. „Abschlag Dezember 2026“ am 4.1.2027) gehört in das Jahr, für das sie gezahlt wird.
+  function zehnTageJahr(b) {
+    var y = +b.datum.slice(0, 4), m = +b.datum.slice(5, 7), d = +b.datum.slice(8, 10), t = String(b.text || '');
+    if (m === 1 && d <= 10 && new RegExp('dezember\\s*' + (y - 1), 'i').test(t)) return y - 1;
+    if (m === 12 && d >= 22 && new RegExp('januar\\s*' + (y + 1), 'i').test(t)) return y + 1;
+    return 0;
+  }
+  function zehnTageHinweis(b) {
+    if (!b.steuerjahr || gruppe(b.kat) === 'steuer' || +b.steuerjahr === +b.datum.slice(0, 4)) return;
+    var m = +b.datum.slice(5, 7), d = +b.datum.slice(8, 10);
+    if (!((m === 12 && d >= 22) || (m === 1 && d <= 10)))
+      toast('Hinweis: Ein anderes Steuerjahr gilt nur für regelmäßige Zahlungen zwischen 22.12. und 10.1. (§ 11 EStG).');
+  }
   function importSchluessel(b) {
     return b.datum + '|' + b.betrag.toFixed(2) + '|' + (normIBAN(b.iban) || '') + '|' + String(b.text || '').replace(/\s+/g, ' ').slice(0, 60).toLowerCase();
   }
@@ -704,6 +776,13 @@
       if (el && el !== document.body) { try { el.focus({ preventScroll: true }); } catch (e) { /* ignorieren */ } }
     }
     bindCharts();
+    var zw = $('#zw-liste');
+    if (zw) idbGet('zwischenstaende').then(function (l) {
+      l = l || [];
+      zw.innerHTML = l.length ? l.map(function (x, i) {
+        return '<div class="zahlung"><span><b>' + new Date(x.t).toLocaleString('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</b><small>' + esc(x.grund) + ' · ' + x.n + ' Buchungen</small></span><button class="btn small" data-act="zw-laden" data-i="' + i + '">Zurückholen</button></div>';
+      }).join('') : '<p class="muted small">Noch keine. Die App legt automatisch einen an, bevor Daten ersetzt oder gelöscht werden.</p>';
+    }).catch(function () {});
     var ps = $('#persist-status');
     if (ps && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function (p) { ps.textContent = p ? 'Speicher dauerhaft ✓' : 'Speicher nicht dauerhaft bestätigt · Sicherungen sind wichtig'; });
     var dlg = $('#dlg');
@@ -1181,6 +1260,12 @@
         else if (s.art === 'ti') { notiz = 'TI-Pauschale'; }
         else return;
       }
+      // PVW- und KV/PV-Beitrag im Folgejahr: neue Bemessungsgrenzen berücksichtigen
+      var nJahr = new Date(naechst).getFullYear(), lJahr = +letzte.datum.slice(0, 4);
+      if (betrag !== null && nJahr > lJahr && (s.kat === 'pvw' || s.kat === 'kvpv')) {
+        var neuJ = beitragFuerJahr(s.kat, betrag * 12 / schritt, lJahr, nJahr);
+        if (neuJ !== null) { betrag = Math.round(neuJ * schritt / 12 * 100) / 100; notiz = katName(s.kat) + ' · Beitrag ' + nJahr + (s.kat === 'kvpv' ? ' (neue Bemessungsgrenze, geschätzt)' : ''); }
+      }
       var rhythmus = schritt === 1 ? 'monatlich' : schritt === 3 ? 'vierteljährlich' : schritt === 6 ? 'halbjährlich' : schritt === 12 ? 'jährlich' : 'alle ' + schritt + ' Monate';
       var mittel = reihe.slice(-3).reduce(function (x, e) { return x + e.betrag; }, 0) / Math.min(3, reihe.length);
       name = name.replace(/\s+(GmbH|AG|SE|KG|Aktiengesellschaft|Limited|Ltd\.?|e\.\s?V\.|S\.a\.r\.l\.)(\s.*)?$/i, '').trim() || name;
@@ -1476,6 +1561,7 @@
       b.iban = fd.get('iban');
       b.text = fd.get('text');
       b.steuerjahr = nz(fd.get('steuerjahr')) || '';
+      zehnTageHinweis(b);
       b.notiz = fd.get('notiz');
       if (neu) D.buchungen.push(b);
       save();
@@ -1632,6 +1718,7 @@
       var b = { id: uid(), datum: datum, betrag: Math.round(betrag * 100) / 100, gegenpartei: wert(iN), iban: normIBAN(wert(iI)), text: wert(iT), art: wert(iA), kat: '', steuerjahr: '', notiz: '' };
       if (iK >= 0 && wert(iK)) b.kat = katLesen(wert(iK));
       var sj = parseInt(wert(iJ), 10); if (sj >= 1990 && sj <= 2100) b.steuerjahr = sj;
+      else { var zt = zehnTageJahr(b); if (zt) b.steuerjahr = zt; }
       // Aufteilung, z. B. "Kirchensteuer: 520" oder "Kirchensteuer: 520; Solidaritätszuschlag: 30"
       if (iU >= 0 && wert(iU)) {
         b.teile = [];
@@ -1801,6 +1888,14 @@
     var aktuellesJahr = Y === new Date().getFullYear();
     var vzZus = !vzSum ? 'noch nicht eingetragen'
       : (aktuellesJahr && vzOff > 0.5 ? 'Noch offen ' + eur(vzOff) : eur(vzSum) + ' im Jahr') + (aktuellesJahr && nSum ? ' · ab ' + NY + ' ' + eur(nSum / 4) + ' je Quartal' : '');
+    // Umsatzsteuer: Heilbehandlung (§ 4 Nr. 14) und Raumvermietung (§ 4 Nr. 12) sind frei; Lehre/Supervision und Sonstiges ggf. nicht
+    var ustIst = nz(A.ist.lehre) + nz(A.ist.sonst_be), ustProg = Math.max(ustIst, nz(A.prog.lehre) + nz(A.prog.sonst_be));
+    if (ustProg > 0) {
+      var ustWarn = ustProg >= 20000;
+      h += gruppeKarte('st-ust', 'Umsatzsteuer ' + info('Heilbehandlung (§ 4 Nr. 14 UStG) und Vermietung von Räumen (§ 4 Nr. 12) sind steuerfrei, Ausfallhonorare sind Schadensersatz. Lehre, Supervision und Sonstiges können umsatzsteuerpflichtig sein (Befreiung nach § 4 Nr. 21 prüfen). Dann gilt die Kleinunternehmerregelung: unter 25.000 € im Vorjahr und 100.000 € im laufenden Jahr keine Umsatzsteuer; die steuerfreien Umsätze zählen nicht mit.'),
+        (ustWarn ? '⚠ ' : '') + 'Lehre und Sonstiges ' + eur(ustProg) + ' von 25.000 €',
+        '<p>' + (ustWarn ? '<b>Nahe an der Kleinunternehmergrenze.</b> Bitte mit dem Steuerberater klären, ob diese Einnahmen umsatzsteuerfrei sind.' : 'Deutlich unter der Kleinunternehmergrenze – keine Umsatzsteuer.') + '</p><p class="muted small">Bisher ' + eur(ustIst) + ', Prognose ' + Y + ' ' + eur(ustProg) + '.</p>');
+    }
     h += gruppeKarte('st-vz', 'Vorauszahlungsbescheid ' + info('Jahressummen laut Bescheid. Fällig am 10. März, Juni, September und Dezember (§ 37 EStG). Ändert das Finanzamt den Bescheid im Lauf des Jahres, verteilt sich der Rest auf die verbleibenden Termine. Was schon bezahlt ist, liest die App aus den Buchungen.'),
       vzZus,
       '<div class="fzgruppe">' + feldZeile(p + '.vz.est', S.vz.est, 'Einkommensteuer ' + Y) + feldZeile(p + '.vz.soli', S.vz.soli, 'Soli ' + Y) + feldZeile(p + '.vz.kist', S.vz.kist, 'Kirchensteuer ' + Y) + '</div>' +
@@ -1829,20 +1924,23 @@
     // Anlagegüter
     var afaJ = D.anlagen.reduce(function (s, a) { return s + afaFuer(a, Y); }, 0);
     var an = (D.anlagen.length ? '<div class="zahlungen">' + D.anlagen.map(function (a) {
-      return '<div class="zahlung"><span><b>' + esc(a.name) + '</b><small>' + datumDE(a.datum) + ' · ' + eur(a.kosten) + ' · ' + (a.gwg ? 'GWG' : a.nd + ' Jahre') + ' · AfA ' + Y + ': ' + eur(afaFuer(a, Y)) + '</small></span><button class="btn small danger" data-act="anlage-weg" data-id="' + a.id + '" aria-label="Entfernen">×</button></div>';
+      return '<div class="zahlung"><span><b>' + esc(a.name) + '</b><small>' + datumDE(a.datum) + ' · ' + eur(a.kosten) + ' · ' + (a.typ === 'keine' ? 'nicht abschreibbar' : a.typ === 'digital' ? 'Computer/Software' : a.gwg ? 'GWG' : a.nd + ' Jahre') + ' · AfA ' + Y + ': ' + eur(afaFuer(a, Y)) + '</small></span><button class="btn small danger" data-act="anlage-weg" data-id="' + a.id + '" aria-label="Entfernen">×</button></div>';
     }).join('') + '</div>' : '') +
       '<div class="row" style="margin-top:10px"><label class="f"><span>Bezeichnung</span><input type="text" id="an-name"></label><label class="f"><span>Datum</span><input type="date" id="an-datum" value="' + isoHeute() + '"></label>' +
-      '<label class="f"><span>Kosten brutto</span><input type="number" step="0.01" id="an-kosten"></label><label class="f"><span>Nutzungsdauer (Jahre)</span><input type="number" id="an-nd" value="3"></label></div>' +
+      '<label class="f"><span>Kosten brutto</span><input type="number" step="0.01" id="an-kosten"></label><label class="f"><span>Nutzungsdauer (Jahre)</span><input type="number" id="an-nd" value="3"></label>' +
+      '<label class="f"><span>Art</span><select id="an-typ"><option value="normal">Über die Nutzungsdauer</option><option value="digital">Computer/Software: sofort</option><option value="keine">Nicht abschreibbar</option></select></label></div>' +
       '<div class="btns"><button class="btn" data-act="anlage-neu">Hinzufügen</button></div>';
-    h += gruppeKarte('st-anlagen', 'Anlagegüter ' + info('Über 952 € brutto (800 € netto) wird über die Nutzungsdauer abgeschrieben, darunter sofort als geringwertiges Wirtschaftsgut. Die Zahlung selbst buchst du in der Kategorie „Anschaffung“.'),
+    h += gruppeKarte('st-anlagen', 'Anlagegüter ' + info('Über 952 € brutto (800 € netto) wird über die Nutzungsdauer abgeschrieben, darunter sofort als geringwertiges Wirtschaftsgut. Computer und Software dürfen im Kaufjahr voll abgeschrieben werden (Nutzungsdauer 1 Jahr). Ein Praxiswert (Patientenstamm) wird meist über 3–5 Jahre abgeschrieben, ein reiner Kassensitz gar nicht – die Aufteilung des Kaufpreises klärt der Steuerberater. Die Zahlung selbst buchst du in der Kategorie „Anschaffung“.'),
       D.anlagen.length ? D.anlagen.length + ' · AfA ' + Y + ': ' + eur(afaJ) : 'keine', an);
 
     // Pauschalen
     var pl = D.pauschalen.filter(function (x) { return +x.jahr === Y; });
     var pls = pl.reduce(function (s, x) { return s + nz(x.betrag); }, 0);
-    h += gruppeKarte('st-pausch', 'Ausgaben ohne Kontobewegung ' + info('Z. B. Kilometerpauschale (0,30 €/km) oder Verpflegungsmehraufwand bei Fortbildungen.'), pl.length ? pl.length + ' · ' + eur(pls) : 'keine',
+    h += gruppeKarte('st-pausch', 'Ausgaben ohne Kontobewegung ' + info('Kosten, die nicht über das Praxiskonto laufen. Wege Wohnung–Praxis: Entfernungspauschale 0,38 € je Kilometer der einfachen Strecke und Arbeitstag (ab 2026 ab dem ersten Kilometer). Dienstreisen mit dem eigenen Auto (z. B. Supervision, Fortbildung): 0,30 € je gefahrenem Kilometer, dazu 14 € Verpflegung bei mehr als 8 Stunden Abwesenheit.'), pl.length ? pl.length + ' · ' + eur(pls) : 'keine',
       (pl.length ? '<div class="zahlungen">' + pl.map(function (x) { return '<div class="zahlung"><span><b>' + eur(x.betrag) + '</b><small>' + esc(x.name) + '</small></span><button class="btn small danger" data-act="pausch-weg" data-id="' + x.id + '" aria-label="Entfernen">×</button></div>'; }).join('') + '</div>' : '') +
-      '<div class="row" style="margin-top:10px"><label class="f"><span>Bezeichnung</span><input type="text" id="pa-name"></label><label class="f"><span>Betrag</span><input type="number" step="0.01" id="pa-betrag"></label></div><div class="btns"><button class="btn" data-act="pausch-neu">Hinzufügen</button></div>');
+      '<h3>Wege zur Praxis</h3><div class="row"><label class="f"><span>Entfernung einfach (km)</span><input type="number" step="0.1" id="fa-km"></label><label class="f"><span>Arbeitstage</span><input type="number" id="fa-tage" value="' + Math.round(nz(D.settings.arbeitswochen) * 5 || 200) + '"></label></div><div class="btns"><button class="btn" data-act="fahrt-neu">Berechnen und hinzufügen</button></div>' +
+      '<h3>Dienstreise</h3><div class="row"><label class="f"><span>Anlass</span><input type="text" id="dr-name" placeholder="z. B. Supervision"></label><label class="f"><span>Gefahrene km (hin + zurück)</span><input type="number" step="1" id="dr-km"></label><label class="f"><span>Länger als 8 Std. unterwegs</span><select id="dr-verpfl"><option value="1">ja (+14 €)</option><option value="0">nein</option></select></label></div><div class="btns"><button class="btn" data-act="reise-neu">Berechnen und hinzufügen</button></div>' +
+      '<h3>Sonstiges</h3><div class="row"><label class="f"><span>Bezeichnung</span><input type="text" id="pa-name"></label><label class="f"><span>Betrag</span><input type="number" step="0.01" id="pa-betrag"></label></div><div class="btns"><button class="btn" data-act="pausch-neu">Hinzufügen</button></div>');
     return h;
   }
 
@@ -1960,6 +2058,13 @@
       '<p class="muted small">Stand ' + new Date(D.meta.geaendert).toLocaleString('de-DE') + ' · ' + D.buchungen.length + ' Buchungen · Alle Daten bleiben auf diesem Gerät.</p>';
     h += gruppeKarte('e-daten', 'Sicherung und Daten ' + info('Abgleich Handy ↔ Notebook: Sicherung auf dem einen Gerät teilen oder herunterladen und auf dem anderen über „Wiederherstellen“ einlesen. Einlesen ersetzt den Stand vollständig.'), 'zuletzt gesichert ' + sicherungAlter() + (sicherungFaellig() ? ' · fällig' : ''), dat, true);
 
+    var pseudoAn = D.settings.pseudonym !== false;
+    var nPseudo = D.buchungen.filter(function (b) { return b.pseudonym; }).length;
+    h += gruppeKarte('e-datenschutz', 'Datenschutz ' + info('Eine Zahlung an dich verrät, dass jemand bei dir in Behandlung ist. Ist der Schutz an, ersetzt die App bei Ausfallhonoraren und Privat-/Selbstzahler-Einnahmen den Namen durch „Patient·in“, bei anderen Zahlungen auf deine Rechnungen („Rechnung JJJJ-NNN“, z. B. Supervision) durch „Klient·in“, löscht die IBAN und kürzt den Zweck auf die Rechnungsnummer – beim Import und bei allen schon vorhandenen Buchungen. Regeln mit diesen Namen werden entfernt. Das gilt auch für Sicherungen und die Datendatei.'),
+      pseudoAn ? 'Patientennamen werden ersetzt' + (nPseudo ? ' · ' + nPseudo + ' Buchungen' : '') : 'aus',
+      '<div class="seg breit"><button data-act="pseudo" data-v="1" aria-pressed="' + pseudoAn + '">Namen ersetzen</button><button data-act="pseudo" data-v="0" aria-pressed="' + !pseudoAn + '">Aus</button></div>' +
+      '<p class="muted small">Schickst du Kontoauszüge an andere (auch an KI-Chats), ersetze Patientennamen vorher selbst.</p>');
+    h += gruppeKarte('e-zwischen', 'Zwischenstände ' + info('Bevor Daten durch eine Sicherung oder Datendatei ersetzt oder alle Buchungen gelöscht werden, merkt sich die App den bisherigen Stand (die letzten fünf). Zurückholen legt vorher wieder einen Zwischenstand an.'), 'automatisch · letzte 5', '<div class="zahlungen" id="zw-liste"></div>');
     h += gruppeKarte('e-app', 'Als App nutzen', istApp() ? 'installiert ✓' : 'im Browser', installKarte().replace(/^<div class="card"><h2>Als App nutzen<\/h2>/, '').replace(/<\/div>$/, ''));
 
     // Regeln kompakt mit Suche
@@ -1982,7 +2087,7 @@
     h += gruppeKarte('e-annahmen', 'Annahmen', 'Inflation ' + pct(D.settings.inflation) + ' · KiSt ' + pct(D.settings.kistSatz, 0),
       '<div class="fzgruppe"><label class="fz"><span>Inflation / Tarif-Fortschreibung % p. a.</span><input type="number" step="0.1" data-bindpct="settings.inflation" value="' + D.settings.inflation * 100 + '"></label>' +
       '<label class="fz"><span>Kirchensteuersatz %</span><input type="number" step="1" data-bindpct="settings.kistSatz" value="' + D.settings.kistSatz * 100 + '"></label></div>' +
-      '<p class="muted small">Steuerparameter 2026: Grundfreibetrag 12.348 €, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge 30.826 €. Version ' + APP_VERSION + '.</p>');
+      '<p class="muted small">Steuerparameter 2026: Grundfreibetrag 12.348 €, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge 30.826 € (2027 voraussichtlich 32.308 €). Beitragsbemessungsgrenzen 2027: KV 76.500 €, RV 106.200 € – damit PVW-Regelbeitrag 1/10 rund 164,61 €/Monat. Version ' + APP_VERSION + '.</p>');
 
     h += gruppeKarte('e-loeschen', 'Löschen', '',
       '<p class="muted small">„Alle Buchungen löschen“ behält Regeln, Steuerangaben, KVN und Planung – ein neuer Import ordnet dann wieder zu. Einzelne Buchungen löschst du unter Buchungen → Auswählen.</p>' +
@@ -2287,7 +2392,7 @@
         var anz = D.buchungen.length; if (!anz) break;
         if (!confirm('Wirklich alle ' + anz + ' Buchungen aller Jahre löschen?\n\nRegeln, Steuerangaben, KVN und Planung bleiben erhalten.')) break;
         if (!confirm('Letzte Rückfrage: ' + anz + ' Buchungen endgültig löschen?')) break;
-        D.buchungen = []; save(); toast(anz + ' Buchungen gelöscht'); break;
+        zwischenstandSichern('vor „Alle Buchungen löschen“').then(function () { D.buchungen = []; save(); toast(anz + ' Buchungen gelöscht'); }); break;
       }
       case 'regel-weg': D.regeln.splice(+a.dataset.i, 1); save(); break;
       case 'regel-hoch': { var i = +a.dataset.i, r = D.regeln.splice(i, 1)[0]; D.regeln.splice(i - 1, 0, r); save(); break; }
@@ -2298,14 +2403,44 @@
       case 'anlage-neu': {
         var k = nz($('#an-kosten').value), nm = $('#an-name').value.trim(), dt = $('#an-datum').value;
         if (!nm || !k || !dt) { toast('Bezeichnung, Datum und Kosten angeben'); break; }
-        D.anlagen.push({ id: uid(), name: nm, datum: dt, kosten: k, nd: Math.max(1, nz($('#an-nd').value) || 1), gwg: k <= 952 });
-        save(); toast(k <= 952 ? 'Als geringwertiges Wirtschaftsgut sofort abgeschrieben' : 'Anlagegut angelegt'); break;
+        var typ = $('#an-typ') ? $('#an-typ').value : 'normal';
+        D.anlagen.push({ id: uid(), name: nm, datum: dt, kosten: k, nd: Math.max(1, nz($('#an-nd').value) || 1), gwg: typ === 'normal' && k <= 952, typ: typ });
+        save(); toast(typ === 'keine' ? 'Angelegt · wird nicht abgeschrieben' : typ === 'digital' ? 'Computer/Software: im Kaufjahr voll abgeschrieben' : k <= 952 ? 'Als geringwertiges Wirtschaftsgut sofort abgeschrieben' : 'Anlagegut angelegt'); break;
       }
       case 'anlage-weg': D.anlagen = D.anlagen.filter(function (x) { return x.id !== a.dataset.id; }); save(); break;
       case 'pausch-neu': {
         var pn = $('#pa-name').value.trim(), pb = nz($('#pa-betrag').value);
         if (!pn || !pb) { toast('Bezeichnung und Betrag angeben'); break; }
         D.pauschalen.push({ id: uid(), jahr: ui.jahr, name: pn, betrag: pb }); save(); break;
+      }
+      case 'fahrt-neu': {
+        var km = nz($('#fa-km').value), tg = Math.round(nz($('#fa-tage').value));
+        if (!km || !tg) { toast('Entfernung und Arbeitstage angeben'); break; }
+        var satz = ui.jahr >= 2026 ? 0.38 : null, fb;
+        if (satz) fb = km * tg * satz; else fb = (Math.min(km, 20) * 0.30 + Math.max(0, km - 20) * 0.38) * tg;
+        fb = Math.round(fb * 100) / 100;
+        D.pauschalen.push({ id: uid(), jahr: ui.jahr, name: 'Wege zur Praxis: ' + String(km).replace('.', ',') + ' km × ' + tg + ' Tage', betrag: fb }); save(); toast('Wege zur Praxis: ' + eur(fb)); break;
+      }
+      case 'reise-neu': {
+        var rk = nz($('#dr-km').value), rv = $('#dr-verpfl').value === '1', rn = $('#dr-name').value.trim() || 'Dienstreise';
+        if (!rk) { toast('Gefahrene Kilometer angeben'); break; }
+        var rb = Math.round((rk * 0.30 + (rv ? 14 : 0)) * 100) / 100;
+        D.pauschalen.push({ id: uid(), jahr: ui.jahr, name: rn + ': ' + rk + ' km × 0,30 €' + (rv ? ' + 14 € Verpflegung' : ''), betrag: rb }); save(); toast(rn + ': ' + eur(rb)); break;
+      }
+      case 'pseudo': {
+        D.settings.pseudonym = a.dataset.v === '1';
+        if (D.settings.pseudonym) { var np = datenschutzPass(); save(); toast(np ? np + ' Buchungen pseudonymisiert' : 'Patientennamen werden ersetzt'); }
+        else { save(); toast('Patientennamen werden nicht mehr ersetzt (bereits ersetzte bleiben ersetzt)'); }
+        break;
+      }
+      case 'zw-laden': {
+        var zi = +a.dataset.i;
+        idbGet('zwischenstaende').then(function (l) {
+          var x = (l || [])[zi]; if (!x) return;
+          if (!confirm('Stand vom ' + new Date(x.t).toLocaleString('de-DE') + ' (' + x.n + ' Buchungen) zurückholen? Der jetzige Stand wird vorher als Zwischenstand gemerkt.')) return;
+          return zwischenstandSichern('vor dem Zurückholen').then(function () { D = migrate(JSON.parse(x.daten)); save(); toast('Zwischenstand zurückgeholt'); });
+        });
+        break;
       }
       case 'pausch-weg': D.pauschalen = D.pauschalen.filter(function (x) { return x.id !== a.dataset.id; }); save(); break;
       case 'sz-neu': { var s = szNeu('Szenario ' + (D.szenarien.length + 1)); D.szenarien.push(s); ui.szId = s.id; save(); break; }
@@ -2323,6 +2458,12 @@
         j.lehre = Math.round(Au.prog.lehre || 0); j.sonstEin = Math.round(Au.prog.sonst_be || 0);
         j.ausgaben = Math.round(Au.P.aus); j.invest = Math.round(Au.P.inv); j.afa = Math.round(Au.P.afa);
         j.kvpv = Math.round(Au.vorsorgeJahr.kvpv); j.pvw = Math.round(Au.vorsorgeJahr.pvw); j.versich = Math.round(Au.vorsorgeJahr.sonstige);
+        // KV/PV und PVW: laufender Monatsbeitrag aufs ganze Jahr, für spätere Jahre mit den neuen Rechengrößen
+        wiederkehrend().forEach(function (w) {
+          if ((w.kat !== 'kvpv' && w.kat !== 'pvw') || !(w.proMonat < 0)) return;
+          var jb = -w.proMonat * 12, sk = y0 > cy ? beitragFuerJahr(w.kat, jb, cy, Math.min(y0, RG_LETZTES)) : null;
+          j[w.kat] = Math.round(sk !== null ? sk : jb);
+        });
         j.kist = st(cy).kistA ? 1 : 0;
         szFortschreiben(s5);
         save(); toast('Jahre ab ' + y0 + ' aus der Prognose ' + cy + ' gefüllt und fortgeschrieben'); break;
@@ -2343,7 +2484,7 @@
             var neu = migrate(JSON.parse(t));
             if (!neu.buchungen) throw new Error('Keine Finanzkompass-Datei');
             if (!confirm('Datensicherung vom ' + new Date(neu.meta.geaendert).toLocaleString('de-DE') + ' mit ' + neu.buchungen.length + ' Buchungen einlesen? Die aktuellen Daten in diesem Browser werden ersetzt.')) return;
-            D = neu; save(); toast('Datensicherung eingelesen');
+            zwischenstandSichern('vor „Wiederherstellen“').then(function () { D = neu; save(); toast('Datensicherung eingelesen · vorheriger Stand liegt unter „Zwischenstände“'); });
           }).catch(function (err) { toast('Einlesen fehlgeschlagen: ' + err.message); });
         };
         inp.click(); break;

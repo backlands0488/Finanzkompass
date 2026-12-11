@@ -53,14 +53,18 @@
     return rundeAb(f * tarif2026(zvE / f));
   }
 
+  // Bereits feststehende Werte späterer Jahre (statt Fortschreibung)
+  // 2027: Höchstbetrag Altersvorsorge = BBG knappschaftliche RV 130.800 € × 24,7 % (bei unverändertem Beitragssatz)
+  var BEKANNT = { 2027: { hoechstbetragAV: 32308 } };
+
   function parameter(jahr, inflation) {
-    var f = faktor(jahr, inflation);
+    var f = faktor(jahr, inflation), bk = BEKANNT[jahr] || {};
     return {
       jahr: jahr,
       faktor: f,
       grundfreibetrag: Math.round(BASIS_2026.grundfreibetrag * f),
       soliFreigrenze: Math.round(BASIS_2026.soliFreigrenze * f),
-      hoechstbetragAV: Math.round(BASIS_2026.hoechstbetragAV * f),
+      hoechstbetragAV: bk.hoechstbetragAV || Math.round(BASIS_2026.hoechstbetragAV * f),
       hbSonstigeSelbst: BASIS_2026.hbSonstigeSelbst,
       hbSonstigeZuschuss: BASIS_2026.hbSonstigeZuschuss,
       arbeitnehmerPausch: BASIS_2026.arbeitnehmerPausch,
