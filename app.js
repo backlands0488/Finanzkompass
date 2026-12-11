@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.15.0';
+  var APP_VERSION = '1.16.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -130,7 +130,8 @@
       csvMapping: null,
       ziele: {}, ruecklage: {}, meilensteine: {},
       vorsorge: vorsorgeStandard(),
-      eigenkapital: ekStandard()
+      eigenkapital: ekStandard(),
+      gesamt: { konsum: 0, basis: 'planung' }
     };
   }
   function ekStandard() {
@@ -159,6 +160,7 @@
     ['frei', 'av'].forEach(function (k) { d.vorsorge.etf[k] = Object.assign(base.vorsorge.etf[k], d.vorsorge.etf[k]); });
     d.vorsorge = Object.assign(base.vorsorge, d.vorsorge);
     d.eigenkapital = Object.assign(base.eigenkapital, d.eigenkapital);
+    d.gesamt = Object.assign(base.gesamt, d.gesamt);
     return d;
   }
   function loadLocal() {
@@ -628,6 +630,7 @@
 
   // ---------------------------------------------------------------- UI-Grundgerüst
   var ICON = {
+    gesamt: '<path d="M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM8 21h8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     eigenkapital: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     alter: '<path d="M12 3v18M12 3c-4.4 0-8 3.6-8 8h16c0-4.4-3.6-8-8-8zM12 21c-1.7 0-2.5-1-2.5-2.2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     uebersicht: '<path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/>',
@@ -653,8 +656,8 @@
   if (!TABS.some(function (t) { return t[0] === ui.tab; })) ui.tab = 'uebersicht';
 
   // Bereiche: Reihenfolge und Sichtbarkeit sind einstellbar. Unten (Handy) höchstens 4 + „Mehr“ (Material: 3–5 Ziele).
-  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'alter', 'eigenkapital'];
-  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', eigenkapital: 'Eigenkapital', daten: 'Einstellungen' };
+  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'gesamt', 'alter', 'eigenkapital'];
+  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', eigenkapital: 'Eigenkapital', gesamt: 'Gesamtsicht', daten: 'Einstellungen' };
   function navOrdnung() {
     var s = D.settings.nav;
     if (!s || !s.order) s = D.settings.nav = { order: BEREICHE.slice(), aus: [] };
@@ -2075,6 +2078,95 @@
     ['kaufjahr', 'kaufpreis', 'preissteigerung', 'grest', 'notar', 'makler', 'ekQuote', 'kapital', 'notgroschen', 'sparrate', 'dynamik', 'rendite', 'spb', 'weiteres', 'zins', 'tilgung'].forEach(function (f) { z[f] = nz(k[f]); });
     return Object.assign(z, extra || {});
   }
+  // ---------------------------------------------------------------- Ansicht: Gesamtsicht
+  // Monatlich verfügbar nach Steuern und Pflichtvorsorge: Planung des Folgejahres (Szenario) oder Prognose des laufenden Jahres
+  function gesamtBasis() {
+    var hj = new Date().getFullYear(), sz = D.szenarien[0], quellen = [];
+    if (sz && sz.jahre[hj + 1]) { var e = szRechne(sz, hj + 1); if (e.umsatz > 0) quellen.push({ id: 'planung', name: 'Planung ' + (hj + 1), monat: e.verfuegbar / 12 }); }
+    var A = auswertung(hj); quellen.push({ id: 'prognose', name: 'Prognose ' + hj, monat: A.verfuegbar / 12, A: A });
+    var q = quellen.filter(function (x) { return x.id === D.gesamt.basis; })[0] || quellen[0];
+    return { q: q, quellen: quellen, A: A };
+  }
+  function viewGesamt() {
+    var h = '<h1>Gesamtsicht</h1>', v = D.vorsorge, k = D.eigenkapital, hj = new Date().getFullYear();
+    var B = gesamtBasis(), verf = B.q.monat, konsum = nz(D.gesamt.konsum);
+    var avAn = v.etf.av.aktiv !== 'nein';
+    var toepfe = [
+      { n: 'Leben', w: konsum, f: 'var(--teil-kosten)' },
+      { n: 'Aktien-ETF', w: nz(v.etf.frei.sparrate), f: 'var(--series-1)' },
+      { n: 'Altersvorsorgedepot', w: avAn ? nz(v.etf.av.eigen) / 12 : 0, f: 'var(--series-2)' },
+      { n: 'Geldmarkt-ETF', w: nz(k.sparrate), f: 'var(--series-3)' },
+      { n: 'Versorgungswerk extra', w: nz(v.pvw.mehr) / 12, f: 'var(--teil-vorsorge)' }
+    ];
+    var verplant = toepfe.reduce(function (s, t) { return s + t.w; }, 0), rest = verf - verplant;
+    var basis = Math.max(verf, verplant);
+    var balken = toepfe.concat(rest > 0 ? [{ n: 'noch frei', w: rest, f: 'var(--surface-2)' }] : []).filter(function (t) { return t.w > 0.5; });
+    // 1. Wohin fließt das Geld?
+    h += '<div class="card hero">' + kopf('Wohin fließt dein Geld?', 'Ausgangspunkt ist, was dir nach Praxiskosten, Steuern, Kranken-/Pflegeversicherung und Pflichtbeitrag zum Versorgungswerk im Monat bleibt – aus der Planung des nächsten Jahres oder der Prognose dieses Jahres. Davon gehen dein Lebensbedarf und die Sparraten aus Altersvorsorge und Eigenkapital ab. Die Steuererstattung aus dem Altersvorsorgedepot und die Steuerersparnis einer Mehrzahlung ins Versorgungswerk kommen zusätzlich zurück.', 'So wird gerechnet') +
+      (B.quellen.length > 1 ? '<div class="seg" style="margin-bottom:10px">' + B.quellen.map(function (x) { return '<button data-act="gs-basis" data-v="' + x.id + '" aria-pressed="' + (x.id === B.q.id) + '">' + x.name + '</button>'; }).join('') + '</div>' : '') +
+      '<div class="gross">' + eur(verf) + ' <small>im Monat verfügbar · ' + esc(B.q.name) + '</small></div>' +
+      (basis > 0 ? '<div class="euro" role="img" aria-label="Aufteilung">' + balken.map(function (t) { return '<i style="width:' + (Math.max(0, t.w) / basis * 100).toFixed(2) + '%;background:' + t.f + '"></i>'; }).join('') + '</div>' +
+        '<div class="gsleg">' + balken.map(function (t) { return '<span><i style="background:' + t.f + '"></i>' + t.n + '</span><b>' + eur(t.w) + '</b>'; }).join('') + '</div>' : '') +
+      '<p class="satz small">' + (!konsum ? 'Trag unten ein, was du im Monat zum Leben brauchst.' : rest >= 0 ? 'Nach Lebensbedarf und Sparraten bleiben <b>' + eur(rest) + '</b> im Monat frei.' : '<b>Überplant um ' + eur(-rest) + ' im Monat</b> – Sparraten oder Lebensbedarf passen noch nicht zusammen.') + '</p>' +
+      '<div class="fzgruppe">' + feldZeile('gesamt.konsum', D.gesamt.konsum, 'Lebensbedarf im Monat (€)', 'privat, ohne Sparraten') + '</div></div>';
+
+    // 2. Wohin mit dem nächsten Euro?
+    if (v.geburt) {
+      var A = Math.min(70, Math.max(62, +v.alter || 67)), E0 = vorsorgeEingabe(), basisNetto = Vorsorge.rechne(E0, A).voll.netto;
+      var grenz = B.A && B.A.R ? B.A.R.grenz : 0.42;
+      var opt = [];
+      // Aktien-ETF: 100 € mehr Sparrate
+      var E1 = vorsorgeEingabe(); E1.etf.frei.sparrate += 100;
+      opt.push({ n: 'Aktien-ETF', d: Vorsorge.rechne(E1, A).voll.netto - basisNetto, tag: 'jederzeit verfügbar · vererbbar · Auszahlung bis ' + E0.etf.endalter });
+      // Altersvorsorgedepot: bis 1.800 € Eigenbeitrag; Kosten = Eigenbeitrag − zusätzliche Erstattung
+      var eig = avAn ? nz(v.etf.av.eigen) : 0;
+      if (eig < 1800) {
+        var add = Math.min(1200, 1800 - eig), E2 = vorsorgeEingabe(); E2.etf.av.aktiv = 'ja'; E2.etf.av.eigen = eig + add;
+        var kost = (add - (Vorsorge.avErstattung(E0.zvE, eig + add, window.Steuer, D.settings.kistSatz) - Vorsorge.avErstattung(E0.zvE, eig, window.Steuer, D.settings.kistSatz))) / 12;
+        var d2 = Vorsorge.rechne(E2, A).voll.netto - basisNetto;
+        opt.push({ n: 'Altersvorsorgedepot', d: kost > 0 ? d2 * 100 / kost : 0, tag: 'gefördert · gebunden bis 65 · noch ' + eur(1800 - eig) + ' im Jahr frei' });
+      } else opt.push({ n: 'Altersvorsorgedepot', d: null, tag: 'mit ' + eur(eig) + ' im Jahr schon voll genutzt' });
+      // Versorgungswerk: brutto so viel, dass es netto (nach Steuerersparnis) 100 € kostet
+      var g = 100 / Math.max(0.05, 1 - grenz);
+      opt.push({ n: 'Versorgungswerk extra', d: Vorsorge.rechne(vorsorgeEingabe(12 * g), A).voll.netto - basisNetto, tag: 'lebenslang · nicht vererbbar · ' + eur(g) + ' brutto kosten dich 100 €' });
+      var ranking = opt.filter(function (o) { return o.d !== null; }).sort(function (a, b) { return b.d - a.d; }).concat(opt.filter(function (o) { return o.d === null; }));
+      var ekPlus = '';
+      if (ekAktiv() && nz(k.kaufpreis)) {
+        var opt0 = { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true };
+        var e0 = Vorsorge.eigenkapital(ekEingabe(), opt0), e1 = Vorsorge.eigenkapital(ekEingabe({ sparrate: nz(k.sparrate) + 100 }), opt0);
+        ekPlus = '<div class="zahlung"><span><b>Geldmarkt-ETF</b><small>für die Immobilie · ' + Math.round(e0.anteil * 100) + ' % des Ziels bis ' + e0.kaufjahr + '</small></span><b>+' + eur(e1.ek - e0.ek) + ' Eigenkapital</b></div>';
+      }
+      h += '<div class="card">' + kopf('Wohin mit dem nächsten Euro?', 'Verglichen wird, was 100 € im Monat, die dich heute nach Steuern kosten, im Alter an zusätzlichem Netto bringen (ab ' + A + ', in heutigem Geld, nach Kranken-/Pflegeversicherung und Steuer). Beim Versorgungswerk zählt die Steuerersparnis heute (Grenzsteuersatz ' + Math.round(grenz * 100) + ' % inkl. Soli und Kirchensteuer), beim Altersvorsorgedepot Zulage und Erstattung. Die Erstattung kommt jeweils erst mit dem Steuerbescheid. Versorgungswerk zahlt lebenslang, die Depots bis zum gewählten Endalter.', 'So wird verglichen') +
+        '<p class="muted small" style="margin-top:0">Je 100 € im Monat, die du heute zurücklegst, bekommst du im Alter monatlich:</p><div class="zahlungen">' +
+        ranking.map(function (o, i) { return '<div class="zahlung"><span><b>' + (i === 0 && o.d !== null ? '① ' : '') + o.n + '</b><small>' + o.tag + '</small></span><b>' + (o.d === null ? '–' : '+' + eur(o.d)) + '</b></div>'; }).join('') + ekPlus + '</div>' +
+        '<p class="muted small">Rendite der Depots: ' + pct(nz(v.etf.rendite)) + ' vor Kosten – Aktien schwanken, das Versorgungswerk nicht. Mischen ist meist klüger als alles in einen Topf.</p></div>';
+
+      // 3. Vermögen über die Zeit (heutiges Geld)
+      var R = Vorsorge.rechne(E0, A), dv = R.depots ? R.depots.verlauf : [], ekv = null;
+      if (ekAktiv()) ekv = Vorsorge.eigenkapital(ekEingabe(), { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true });
+      if (dv.length) {
+        var ende = dv[dv.length - 1].jahr, jahre = [];
+        for (var j = hj + 1; j <= ende; j += 5) jahre.push(j);
+        if (jahre[jahre.length - 1] !== ende) jahre.push(ende);
+        var wert = function (arr, j, feld) { var x = arr.filter(function (e) { return e.jahr === j; })[0]; return x ? x[feld] : 0; };
+        var geld = function (j) {
+          if (!ekv) return 0;
+          if (j >= ekv.kaufjahr) return nz(k.notgroschen);
+          var x = ekv.verlauf.filter(function (e) { return e.jahr === j; })[0];
+          return x ? x.wert / Math.pow(1 + D.settings.inflation, j - hj) : nz(k.kapital);
+        };
+        var serien = [{ name: 'Aktien-ETF', werte: jahre.map(function (j) { return wert(dv, j, 'frei'); }) },
+          { name: 'Altersvorsorgedepot', werte: jahre.map(function (j) { return wert(dv, j, 'av'); }) }];
+        if (ekv) serien.push({ name: 'Geldmarkt-ETF', werte: jahre.map(geld) });
+        h += '<div class="card">' + kopf('Dein Vermögen bis zur Rente', 'Depotwerte in heutigem Geld, ohne Versorgungswerk, gesetzliche Rente und VBL (das sind Rentenansprüche, kein Vermögen). Der Geldmarkt-ETF wird im Kaufjahr ' + (ekv ? ekv.kaufjahr : '') + ' für die Immobilie aufgebraucht; danach bleibt der Notgroschen.') +
+          linienChart(serien, jahre) + '</div>';
+      }
+    } else {
+      h += '<div class="card"><p>Für den Vergleich „Wohin mit dem nächsten Euro?“ fehlen noch die Angaben unter <a href="#alter">Altersvorsorge</a>.</p></div>';
+    }
+    return h;
+  }
+
   // ---------------------------------------------------------------- Ansicht: Eigenkapital
   function viewEigenkapital() {
     var k = D.eigenkapital, h = '<h1>Eigenkapital</h1>', hj = new Date().getFullYear();
@@ -2349,7 +2441,7 @@
     return h;
   }
 
-  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, eigenkapital: viewEigenkapital, daten: viewDaten };
+  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, eigenkapital: viewEigenkapital, gesamt: viewGesamt, daten: viewDaten };
 
   // ---------------------------------------------------------------- Zuordnen: eine Buchung nach der anderen
   var ritual = null;
@@ -2696,6 +2788,7 @@
         break;
       }
       case 'vs-alter': D.vorsorge.alter = +a.dataset.a; save(); break;
+      case 'gs-basis': D.gesamt.basis = a.dataset.v; save(); break;
       case 'ek-jahr': D.eigenkapital.kaufjahr = +a.dataset.j; save(); break;
       case 'ek-ansicht': D.eigenkapital.ansicht = a.dataset.v; save(); break;
       case 'vs-ansicht': D.vorsorge.ansicht = a.dataset.v; save(); break;

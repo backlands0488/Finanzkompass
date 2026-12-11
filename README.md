@@ -78,3 +78,8 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - Geldmarkt-ETF bis zum Kaufjahr mit Steuer auf die Erträge (keine Teilfreistellung, Sparerpauschbetrag wird vor dem Kauf zuerst hier genutzt), Notgroschen bleibt liegen, weiteres Eigenkapital (z. B. Partnerin) zählt mit.
 - Zeigt Fortschritt, fehlenden Betrag, nötige Sparrate, Jahr der Zielerreichung, Kaufjahr-Auswahl sowie Darlehen, Beleihungsauslauf und Monatsrate.
 
+## Stufe 3 – Gesamtsicht (ab 1.16.0)
+- Neuer Bereich **Gesamtsicht**: Was im Monat nach Praxiskosten, Steuer und Pflichtvorsorge verfügbar ist (Planung des Folgejahres oder Prognose des laufenden Jahres), aufgeteilt auf Lebensbedarf, Aktien-ETF, Altersvorsorgedepot, Geldmarkt-ETF und Mehrzahlung ins Versorgungswerk – mit „noch frei“ bzw. „überplant“.
+- **Wohin mit dem nächsten Euro?**: Je 100 € Netto-Aufwand im Monat das zusätzliche Netto im Alter für Aktien-ETF, Altersvorsorgedepot (inkl. Zulage und Erstattung) und Versorgungswerk (inkl. Steuerersparnis zum Grenzsteuersatz) sowie das zusätzliche Eigenkapital im Kaufjahr.
+- **Vermögen bis zur Rente**: Verlauf der Depots in heutigem Geld.
+

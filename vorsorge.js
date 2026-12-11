@@ -156,7 +156,7 @@
     var V = F.kapital || 0, einstand = V, vpSumme = 0, W = 0;
     var avAktiv = AV.aktiv !== false && AV.aktiv !== 'nein', eigen = avAktiv ? Math.min(AV.eigen || 0, 6840) : 0;
     var zulage = avAktiv ? avZulage(Math.min(eigen, 1800)) : 0, erst = avAktiv ? avErstattung(e.zvE, Math.min(eigen, 1800), S, e.kist) : 0;
-    var nachzahlung = 0, steuerVP = 0;
+    var nachzahlung = 0, steuerVP = 0, verlauf = [];
     for (var y = Y0; y < Math.max(freiStart, avStart); y++) {
       var alter = y - gj;
       if (y < freiStart) {
@@ -174,6 +174,8 @@
         W = (W + eigen + zulage) * (1 + rend - (AV.kosten || 0));
         if (AV.reinvest !== 'nein' && AV.reinvest !== false) nachzahlung = erst; // Erstattung kommt im Folgejahr, geht ins freie Depot
       } else if (W > 0 && y < avStart) W = W * (1 + rend - (AV.kosten || 0));
+      var df = Math.pow(1 + infl, y + 1 - hj);
+      verlauf.push({ jahr: y + 1, frei: (y < freiStart ? V : 0) / df, av: W / df });
     }
     var real = function (betrag, jahr) { return betrag / Math.pow(1 + infl, Math.max(0, jahr - hj)); };
     // Freies Depot: wachsende Entnahme bis zum Endalter, versteuert wird der Gewinnanteil (Teilfreistellung 30 %)
@@ -186,7 +188,7 @@
       frei: { kapital: real(V, freiStart), beginnJahr: freiStart, monatBrutto: real(wF, freiStart) / 12, monatSteuer: real(stF, freiStart) / 12,
         monatGewinn: real(wF * gewinnAnteil, freiStart) / 12, einstand: real(einstand, freiStart), vorabSteuer: steuerVP },
       av: { kapital: real(W, avStart), beginnJahr: avStart, alter: avAlter, monatBrutto: real(wA, avStart) / 12, zulage: zulage, erstattung: erst, eigen: eigen },
-      endalter: endalter
+      endalter: endalter, verlauf: verlauf
     };
   }
 
