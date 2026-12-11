@@ -165,7 +165,8 @@
         var v1 = v0 * (1 + rend - (F.kosten || 0));
         // Vorabpauschale (§ 18 InvStG): 70 % des Basiszinses, höchstens der Wertzuwachs; Teilfreistellung 30 %, Sparerpauschbetrag 1.000 €
         var vp = Math.min(v0 * (d.basiszins || 0) * 0.7, Math.max(0, v1 - v0));
-        var st = Math.max(0, vp * 0.7 - 1000) * abg;
+        var spb = (d.spbBis && y < d.spbBis) ? (d.spbVor || 0) : 1000;   // vor dem Kauf nutzt der Geldmarkt-ETF den Pauschbetrag zuerst
+        var st = Math.max(0, vp * 0.7 - spb) * abg;
         V = v1 - st; vpSumme += vp; steuerVP += st;
       }
       nachzahlung = 0;
@@ -186,6 +187,59 @@
         monatGewinn: real(wF * gewinnAnteil, freiStart) / 12, einstand: real(einstand, freiStart), vorabSteuer: steuerVP },
       av: { kapital: real(W, avStart), beginnJahr: avStart, alter: avAlter, monatBrutto: real(wA, avStart) / 12, zulage: zulage, erstattung: erst, eigen: eigen },
       endalter: endalter
+    };
+  }
+
+  // ---------------------------------------------------------------- Eigenkapital: Geldmarkt-ETF für den Immobilienkauf
+  /* k: { kaufjahr, kaufpreis (heute), preissteigerung, grest, notar, makler (in % als Anteil), ekQuote (Anteil am Kaufpreis zusätzlich zu den Nebenkosten),
+   *      kapital, notgroschen (heute, bleibt liegen), sparrate (Monat), dynamik, rendite (nach Kosten), spb, weiteres (heute), zins, tilgung }
+   * o: { heute (Date), inflation, kist, S }  →  Beträge nominal im Kaufjahr und real (heutige Kaufkraft) */
+  function eigenkapital(k, o) {
+    var heute = o.heute || new Date(), hj = heute.getFullYear(), infl = o.inflation || 0;
+    var Y0 = hj + 1, KJ = Math.max(Y0, k.kaufjahr || Y0 + 5), n = KJ - hj;
+    var abg = o.S ? o.S.abgeltungSatz(o.kist || 0) : 0.26375;
+    var V = k.kapital || 0, eingezahlt = V, ertrag = 0, steuer = 0, verlauf = [];
+    for (var y = Y0; y < KJ; y++) {
+      var rate = 12 * (k.sparrate || 0) * Math.pow(1 + (k.dynamik || 0), y - Y0);
+      var gewinn = V * (k.rendite || 0) + rate * (k.rendite || 0) / 2;       // Einzahlungen über das Jahr verteilt
+      var st = Math.max(0, gewinn - (k.spb == null ? 1000 : k.spb)) * abg;   // keine Teilfreistellung; Vorabpauschale/Verkauf vereinfacht jährlich
+      V += rate + gewinn - st; eingezahlt += rate; ertrag += gewinn; steuer += st;
+      verlauf.push({ jahr: y + 1, wert: V });
+    }
+    var fI = Math.pow(1 + infl, n), fP = Math.pow(1 + (k.preissteigerung || 0), n);
+    var preis = (k.kaufpreis || 0) * fP;
+    var nk = { grest: preis * (k.grest || 0), notar: preis * (k.notar || 0), makler: preis * (k.makler || 0) };
+    nk.summe = nk.grest + nk.notar + nk.makler;
+    var ziel = nk.summe + preis * (k.ekQuote || 0);
+    var ek = Math.max(0, V - (k.notgroschen || 0) * fI) + (k.weiteres || 0) * fI;
+    var darlehen = Math.max(0, preis + nk.summe - ek);
+    var rateMonat = darlehen * ((k.zins || 0) + (k.tilgung || 0)) / 12;
+    // Sparrate, die das Ziel genau erreicht (lineare Suche über die Rate)
+    var noetig = null;
+    if (!o._intern && ek < ziel && n > 1) {
+      var lo = 0, hi = 50000;
+      for (var i = 0; i < 40; i++) {
+        var mid = (lo + hi) / 2, t = eigenkapital(Object.assign({}, k, { sparrate: mid }), Object.assign({}, o, { _intern: true }));
+        if (t.ekNominal >= ziel) hi = mid; else lo = mid;
+      }
+      noetig = hi;
+    }
+    // Jahr, in dem das Ziel erreicht wäre (bei gleicher Sparrate), höchstens 25 Jahre
+    var zielJahr = null;
+    if (!o._intern) {
+      for (var j = Y0 + 1; j <= hj + 25; j++) {
+        var t2 = eigenkapital(Object.assign({}, k, { kaufjahr: j }), Object.assign({}, o, { _intern: true }));
+        if (t2.ekNominal >= t2.zielNominal && t2.zielNominal > 0) { zielJahr = j; break; }
+      }
+    }
+    var real = function (x) { return x / fI; };
+    return {
+      kaufjahr: KJ, jahre: n, faktorNominal: fI,
+      depotNominal: V, ekNominal: ek, zielNominal: ziel, preisNominal: preis, nkNominal: nk, darlehenNominal: darlehen,
+      depot: real(V), ek: real(ek), ziel: real(ziel), preis: real(preis), nk: { grest: real(nk.grest), notar: real(nk.notar), makler: real(nk.makler), summe: real(nk.summe) },
+      darlehen: real(darlehen), rateMonatNominal: rateMonat, rateMonat: real(rateMonat), anteil: ziel > 0 ? ek / ziel : 0,
+      beleihung: preis > 0 ? darlehen / preis : 0, eingezahlt: real(eingezahlt), ertrag: real(ertrag), steuer: real(steuer),
+      noetigeSparrate: noetig, zielJahr: zielJahr, verlauf: verlauf
     };
   }
 
@@ -220,6 +274,6 @@
   return {
     PVW_BF: PVW_BF, PVW_ZUSCHLAG: PVW_ZUSCHLAG, hoechstbeitrag: hoechstbeitrag, rentenbeginn: rentenbeginn,
     pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
-    besteuerungsanteil: besteuerungsanteil, avZulage: avZulage, avErstattung: avErstattung, entnahme: entnahme, depots: depots, rechne: rechne
+    besteuerungsanteil: besteuerungsanteil, avZulage: avZulage, avErstattung: avErstattung, entnahme: entnahme, depots: depots, eigenkapital: eigenkapital, rechne: rechne
   };
 });

@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.14.0';
+  var APP_VERSION = '1.15.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -129,8 +129,13 @@
       szenarien: [],
       csvMapping: null,
       ziele: {}, ruecklage: {}, meilensteine: {},
-      vorsorge: vorsorgeStandard()
+      vorsorge: vorsorgeStandard(),
+      eigenkapital: ekStandard()
     };
+  }
+  function ekStandard() {
+    return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
+      kapital: 0, notgroschen: 0, sparrate: 0, dynamik: 0, rendite: 0.023, spb: 1000, weiteres: 0, zins: 0.043, tilgung: 0.02 };
   }
   // Altersvorsorge: persönliche Werte bleiben im Browser; im Code stehen nur allgemeine Vorgaben
   function vorsorgeStandard() {
@@ -153,6 +158,7 @@
     ['pvw', 'drv', 'vbl', 'kv', 'etf'].forEach(function (k) { d.vorsorge[k] = Object.assign(base.vorsorge[k], d.vorsorge[k]); });
     ['frei', 'av'].forEach(function (k) { d.vorsorge.etf[k] = Object.assign(base.vorsorge.etf[k], d.vorsorge.etf[k]); });
     d.vorsorge = Object.assign(base.vorsorge, d.vorsorge);
+    d.eigenkapital = Object.assign(base.eigenkapital, d.eigenkapital);
     return d;
   }
   function loadLocal() {
@@ -622,6 +628,7 @@
 
   // ---------------------------------------------------------------- UI-Grundgerüst
   var ICON = {
+    eigenkapital: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     alter: '<path d="M12 3v18M12 3c-4.4 0-8 3.6-8 8h16c0-4.4-3.6-8-8-8zM12 21c-1.7 0-2.5-1-2.5-2.2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     uebersicht: '<path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/>',
     buchungen: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>',
@@ -646,8 +653,8 @@
   if (!TABS.some(function (t) { return t[0] === ui.tab; })) ui.tab = 'uebersicht';
 
   // Bereiche: Reihenfolge und Sichtbarkeit sind einstellbar. Unten (Handy) höchstens 4 + „Mehr“ (Material: 3–5 Ziele).
-  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'alter'];
-  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', daten: 'Einstellungen' };
+  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'alter', 'eigenkapital'];
+  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', eigenkapital: 'Eigenkapital', daten: 'Einstellungen' };
   function navOrdnung() {
     var s = D.settings.nav;
     if (!s || !s.order) s = D.settings.nav = { order: BEREICHE.slice(), aus: [] };
@@ -2049,7 +2056,9 @@
       kv: { status: v.kv.status, kv: nz(v.kv.kv), zb: nz(v.kv.zb), pv: nz(v.kv.pv), pkv: nz(v.kv.pkv), freibetrag: 197.75 },
       etf: { start: +v.etf.start || 2027, rendite: nz(v.etf.rendite), endalter: nz(v.etf.endalter) || 90, basiszins: nz(v.etf.basiszins),
         frei: { kapital: nz(v.etf.frei.kapital), sparrate: nz(v.etf.frei.sparrate), dynamik: nz(v.etf.frei.dynamik), kosten: nz(v.etf.frei.kosten) },
-        av: { aktiv: v.etf.av.aktiv, eigen: nz(v.etf.av.eigen), kosten: nz(v.etf.av.kosten), reinvest: v.etf.av.reinvest } },
+        av: { aktiv: v.etf.av.aktiv, eigen: nz(v.etf.av.eigen), kosten: nz(v.etf.av.kosten), reinvest: v.etf.av.reinvest },
+        // Vor dem Immobilienkauf nutzt der Geldmarkt-ETF den Sparerpauschbetrag zuerst
+        spbBis: ekAktiv() ? +D.eigenkapital.kaufjahr : 0, spbVor: Math.max(0, 1000 - nz(D.eigenkapital.spb)) },
       zvE: vorsorgeZvE()
     };
   }
@@ -2060,6 +2069,67 @@
     if (now - zvECache.t > 2000) { try { zvECache.v = auswertung(new Date().getFullYear()).R.zvE || 0; } catch (e) { zvECache.v = 0; } zvECache.t = now; }
     return zvECache.v;
   }
+  function ekAktiv() { var k = D.eigenkapital; return nz(k.kaufpreis) > 0 || nz(k.kapital) > 0 || nz(k.sparrate) > 0; }
+  function ekEingabe(extra) {
+    var k = D.eigenkapital, z = {};
+    ['kaufjahr', 'kaufpreis', 'preissteigerung', 'grest', 'notar', 'makler', 'ekQuote', 'kapital', 'notgroschen', 'sparrate', 'dynamik', 'rendite', 'spb', 'weiteres', 'zins', 'tilgung'].forEach(function (f) { z[f] = nz(k[f]); });
+    return Object.assign(z, extra || {});
+  }
+  // ---------------------------------------------------------------- Ansicht: Eigenkapital
+  function viewEigenkapital() {
+    var k = D.eigenkapital, h = '<h1>Eigenkapital</h1>', hj = new Date().getFullYear();
+    var opt = { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer };
+    var pz = function (pfad, wert, label, step, hilfe) { return '<label class="fz"><span>' + label + (hilfe ? '<small>' + hilfe + '</small>' : '') + '</span><input type="number" step="' + (step || 0.1) + '" data-bindpct="' + pfad + '" value="' + Math.round(nz(wert) * 10000) / 100 + '"></label>'; };
+    var zielFelder = '<div class="fzgruppe">' + feldZeile('eigenkapital.kaufpreis', k.kaufpreis, 'Kaufpreis (heute, €)') + feldZeile('eigenkapital.kaufjahr', k.kaufjahr, 'Kaufjahr') +
+      pz('eigenkapital.ekQuote', k.ekQuote, 'Eigenkapital zusätzlich zu den Nebenkosten (% vom Kaufpreis)', 1, 'üblich 10–20 %') +
+      pz('eigenkapital.preissteigerung', k.preissteigerung, 'Immobilienpreise steigen % p. a.', 0.25) +
+      pz('eigenkapital.grest', k.grest, 'Grunderwerbsteuer %', 0.5, 'Niedersachsen 5,0 %') + pz('eigenkapital.notar', k.notar, 'Notar und Grundbuch %', 0.1) + pz('eigenkapital.makler', k.makler, 'Makler (Käuferanteil) %', 0.01, '0, wenn ohne Makler') + '</div>';
+    if (!nz(k.kaufpreis)) {
+      return h + '<div class="card hero">' + kopf('Wie viel Eigenkapital brauchst du?', 'Die App rechnet aus Kaufpreis, Nebenkosten und gewünschtem Eigenkapital-Anteil dein Ziel und zeigt, wie weit dein Geldmarkt-ETF bis zum Kaufjahr kommt. Deine Werte bleiben auf diesem Gerät.') +
+        '<p>Trag einen ungefähren Kaufpreis in heutigem Geld und das geplante Kaufjahr ein.</p>' + zielFelder + '</div>';
+    }
+    var r = Vorsorge.eigenkapital(ekEingabe(), opt);
+    var nom = k.ansicht === 'nominal', f = function (x) { return nom ? x * r.faktorNominal : x; };
+    var proz = Math.min(100, Math.round(r.anteil * 100));
+    var lage;
+    if (r.anteil >= 1) lage = '<b>Ziel erreicht.</b> Darüber hinaus ' + eur(f(r.ek - r.ziel)) + ', die das Darlehen verkleinern.';
+    else lage = 'Es fehlen ' + eur(f(r.ziel - r.ek)) + '.' + (r.noetigeSparrate ? ' Mit <b>' + eur(r.noetigeSparrate) + ' im Monat</b> wäre das Ziel ' + r.kaufjahr + ' erreicht.' : '') +
+      (r.zielJahr ? ' Mit der jetzigen Sparrate reicht es ' + r.zielJahr + '.' : (nz(k.sparrate) ? ' Mit der jetzigen Sparrate reicht es in den nächsten 25 Jahren nicht.' : ''));
+    h += '<div class="card hero">' + kopf('Eigenkapital für die Immobilie', 'Ziel = Kaufnebenkosten (Grunderwerbsteuer, Notar/Grundbuch, Makler) + ' + Math.round(nz(k.ekQuote) * 100) + ' % des Kaufpreises. Verfügbar = Geldmarkt-ETF im Kaufjahr minus Notgroschen, der liegen bleibt, plus weiteres Eigenkapital. „In heutigem Geld“ heißt: Kaufkraft von heute bei ' + pct(D.settings.inflation) + ' Inflation; der Kaufpreis wächst mit ' + pct(nz(k.preissteigerung)) + ' pro Jahr.', 'So wird gerechnet') +
+      '<div class="seg" style="margin-bottom:10px"><button data-act="ek-ansicht" data-v="real" aria-pressed="' + !nom + '">In heutigem Geld</button><button data-act="ek-ansicht" data-v="nominal" aria-pressed="' + nom + '">Nominal</button></div>' +
+      '<div class="gross">' + eur(f(r.ek)) + ' <small>von ' + eur(f(r.ziel)) + ' im Jahr ' + r.kaufjahr + '</small></div>' +
+      '<div class="qbar"><i style="width:' + proz + '%"></i></div><p class="satz small">' + Math.round(r.anteil * 100) + ' % des Ziels · ' + lage + '</p>' +
+      '<p class="muted small" style="margin:12px 0 4px">Kaufjahr</p><div class="jahrchips">' +
+      [3, 4, 5, 6, 7, 8, 9, 10].map(function (d) { var j = hj + d, x = Vorsorge.eigenkapital(ekEingabe({ kaufjahr: j }), Object.assign({ _intern: true }, opt)); return '<button data-act="ek-jahr" data-j="' + j + '" aria-pressed="' + (j === r.kaufjahr) + '"><span>' + j + '</span><b>' + Math.min(999, Math.round(x.anteil * 100)) + ' %</b></button>'; }).join('') + '</div></div>';
+
+    var teil = function (titel, betrag, unter, zeilen, infoText) {
+      return '<div class="card">' + kopf(titel, infoText) + '<div class="gross mittel">' + eur(f(betrag)) + ' <small>' + unter + '</small></div><p class="muted small">' + zeilen + '</p></div>';
+    };
+    h += '<div class="antworten">';
+    h += teil('Kaufpreis und Nebenkosten', r.preis + r.nk.summe, 'insgesamt',
+      'Kaufpreis ' + eur(f(r.preis)) + '<br>Grunderwerbsteuer ' + eur(f(r.nk.grest)) + ' · Notar und Grundbuch ' + eur(f(r.nk.notar)) + (r.nk.makler ? ' · Makler ' + eur(f(r.nk.makler)) : ''),
+      'Die Nebenkosten muss die Bank in der Regel nicht finanzieren – sie sollten aus dem Eigenkapital kommen. Grunderwerbsteuer in Niedersachsen: 5,0 %. Notar und Grundbuch liegen meist bei 1,3–2 %, ein Makler (Käuferanteil) oft bei 3,57 %.');
+    h += teil('Finanzierung', r.rateMonat, 'Rate im Monat',
+      'Darlehen ' + eur(f(r.darlehen)) + ' · ' + Math.round(r.beleihung * 100) + ' % des Kaufpreises<br>' + pct(nz(k.zins)) + ' Zins, ' + pct(nz(k.tilgung)) + ' Anfangstilgung' + (nom ? '' : ' · nominal ' + eur(r.rateMonatNominal)),
+      'Annuität: Darlehen × (Zins + Anfangstilgung) ÷ 12. Je mehr Eigenkapital, desto niedriger der Beleihungsauslauf – unter 80 % oder 60 % gibt es meist bessere Zinsen. Bauzinsen mit 10 Jahren Zinsbindung lagen Ende 2026 um 4,1–4,5 %.');
+    h += teil('Geldmarkt-ETF', r.depot, 'im Kaufjahr',
+      'eingezahlt ' + eur(f(r.eingezahlt)) + ' · Zinserträge ' + eur(f(r.ertrag)) + ' · Steuer ' + eur(f(r.steuer)) + (nz(k.notgroschen) ? '<br>davon bleiben ' + eur(nom ? nz(k.notgroschen) * r.faktorNominal : nz(k.notgroschen)) + ' als Notgroschen liegen' : '') + (nz(k.weiteres) ? '<br>plus weiteres Eigenkapital ' + eur(f(nz(k.weiteres))) : ''),
+      'Geldmarkt-ETFs folgen dem Tageszins €STR (Ende 2026 rund 2,4 %) abzüglich geringer Kosten – sinkt der EZB-Zins, sinkt auch die Rendite. Erträge sind voll steuerpflichtig (keine Teilfreistellung); vor dem Kauf nutzt der Geldmarkt-ETF deinen Sparerpauschbetrag zuerst, der Rest bleibt dem Aktien-ETF.');
+    h += '</div>';
+
+    h += gruppeKarte('ek-ziel', 'Ziel – Angaben', eur(nz(k.kaufpreis)) + ' (heute) · Kauf ' + r.kaufjahr + ' · ' + Math.round(nz(k.ekQuote) * 100) + ' % + Nebenkosten', zielFelder);
+    h += gruppeKarte('ek-sparen', 'Sparen – Angaben', eur(nz(k.sparrate)) + ' im Monat · Rendite ' + pct(nz(k.rendite)),
+      '<div class="fzgruppe">' + feldZeile('eigenkapital.kapital', k.kapital, 'Geldmarkt-ETF heute (€)') + feldZeile('eigenkapital.notgroschen', k.notgroschen, 'davon Notgroschen, bleibt liegen (€)') +
+      feldZeile('eigenkapital.sparrate', k.sparrate, 'Sparrate (€/Monat)') + pz('eigenkapital.dynamik', k.dynamik, 'Sparrate steigt % p. a.') +
+      pz('eigenkapital.rendite', k.rendite, 'Rendite nach Kosten % p. a.', 0.1, '€STR Ende 2026 ≈ 2,4 %') + feldZeile('eigenkapital.spb', k.spb, 'Sparerpauschbetrag dafür (€)', 'insgesamt 1.000 €, Rest für den Aktien-ETF') +
+      feldZeile('eigenkapital.weiteres', k.weiteres, 'Weiteres Eigenkapital zum Kauf (heute, €)', 'z. B. Anteil der Partnerin, Bausparguthaben, Schenkung') + '</div>' +
+      '<p class="muted small">Auch das Altersvorsorgedepot kann für eine selbst genutzte Immobilie förderunschädlich entnommen werden; wie das später versteuert wird, ist noch nicht geklärt – deshalb hier nicht eingerechnet.</p>');
+    h += gruppeKarte('ek-kredit', 'Finanzierung – Annahmen', pct(nz(k.zins)) + ' Zins · ' + pct(nz(k.tilgung)) + ' Tilgung',
+      '<div class="fzgruppe">' + pz('eigenkapital.zins', k.zins, 'Sollzins % p. a.', 0.05) + pz('eigenkapital.tilgung', k.tilgung, 'Anfangstilgung % p. a.', 0.25) +
+      '<label class="fz"><span>Inflation % p. a.</span><input type="number" step="0.1" data-bindpct="settings.inflation" value="' + D.settings.inflation * 100 + '"></label></div>');
+    return h;
+  }
+
   function monatJahr(d) { return MONATE[d.getMonth()] + ' ' + d.getFullYear(); }
   function viewAlter() {
     var v = D.vorsorge, h = '<h1>Altersvorsorge</h1>';
@@ -2279,7 +2349,7 @@
     return h;
   }
 
-  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, daten: viewDaten };
+  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, eigenkapital: viewEigenkapital, daten: viewDaten };
 
   // ---------------------------------------------------------------- Zuordnen: eine Buchung nach der anderen
   var ritual = null;
@@ -2626,6 +2696,8 @@
         break;
       }
       case 'vs-alter': D.vorsorge.alter = +a.dataset.a; save(); break;
+      case 'ek-jahr': D.eigenkapital.kaufjahr = +a.dataset.j; save(); break;
+      case 'ek-ansicht': D.eigenkapital.ansicht = a.dataset.v; save(); break;
       case 'vs-ansicht': D.vorsorge.ansicht = a.dataset.v; save(); break;
       case 'pausch-weg': D.pauschalen = D.pauschalen.filter(function (x) { return x.id !== a.dataset.id; }); save(); break;
       case 'sz-neu': { var s = szNeu('Szenario ' + (D.szenarien.length + 1)); D.szenarien.push(s); ui.szId = s.id; save(); break; }

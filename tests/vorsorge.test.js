@@ -91,5 +91,25 @@ wahr('Bei niedrigem Einkommen reicht die Zulage (keine Zusatzerstattung)', V.avE
   wahr('Altersvorsorgedepot frühestens mit 65', V.depots(b4, 62).av.alter === 65);
 })();
 
+// Eigenkapital (Geldmarkt-ETF)
+(function () {
+  var o = { heute: new Date(2026, 11, 1), inflation: 0.02, kist: 0, S: S };
+  var k = { kaufjahr: 2032, kaufpreis: 400000, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0, ekQuote: 0.2,
+    kapital: 0, notgroschen: 0, sparrate: 0, dynamik: 0, rendite: 0, spb: 1000, weiteres: 0, zins: 0.04, tilgung: 0.02 };
+  var r = V.eigenkapital(k, o);
+  gleich('Ziel = Nebenkosten + 20 % (heutiges Geld, Preise wie Inflation)', r.ziel, 400000 * 0.065 + 80000, 0.01);
+  gleich('Ohne Sparen kein Eigenkapital', r.ek, 0, 0.01);
+  gleich('Darlehen = Kaufpreis + Nebenkosten', r.darlehen, 400000 * 1.065, 0.01);
+  gleich('Rate = Darlehen × 6 % / 12 (nominal)', r.rateMonatNominal, r.darlehenNominal * 0.06 / 12, 0.01);
+  var r2 = V.eigenkapital(Object.assign({}, k, { sparrate: 1000 }), o);
+  gleich('Ohne Zins: 5 Jahre × 12.000 € eingezahlt', r2.ekNominal, 60000, 0.01);
+  var r3 = V.eigenkapital(Object.assign({}, k, { sparrate: 1000, rendite: 0.03, spb: 0 }), o);
+  wahr('Mit Zins mehr als eingezahlt, Steuer > 0', r3.ekNominal > 60000 && r3.steuer > 0);
+  wahr('Nötige Sparrate erreicht das Ziel', (function () { var t = V.eigenkapital(Object.assign({}, k, { sparrate: r2.noetigeSparrate }), o); return Math.abs(t.ekNominal - t.zielNominal) < 5; })());
+  wahr('Zieljahr liegt nach dem Kaufjahr, wenn das Geld nicht reicht', r2.zielJahr > 2032);
+  var r4 = V.eigenkapital(Object.assign({}, k, { kapital: 50000, notgroschen: 20000 }), o);
+  gleich('Notgroschen bleibt liegen', r4.ekNominal, 50000 - 20000 * Math.pow(1.02, 6), 0.01);
+})();
+
 console.log('\n' + (n - fehler) + ' von ' + n + ' Prüffällen bestanden');
 process.exit(fehler ? 1 : 0);

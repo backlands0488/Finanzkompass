@@ -73,3 +73,8 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - Rechenkern `vorsorge.js`, Prüffälle: `node tests/vorsorge.test.js`.
 - **Depots (ab 1.14.0):** Altersvorsorgedepot (Altersvorsorgereformgesetz, ab 2027: Zulage 50 %/25 % bis 1.800 € Eigenbeitrag, Sonderausgabenabzug mit Günstigerprüfung, Auszahlplan ab 65 bis Endalter, voll steuerpflichtig) und freies Aktien-ETF-Depot (Vorabpauschale, Teilfreistellung, Sparerpauschbetrag, Abgeltungsteuer auf den Gewinnanteil der Entnahmen). Beide fließen in „Was bleibt dir im Alter?“ ein; die Steuererstattung kann ins freie Depot fließen.
 
+## Stufe 2 – Eigenkapital (ab 1.15.0)
+- Neuer Bereich **Eigenkapital**: Ziel aus Kaufpreis (heute), Preissteigerung, Kaufnebenkosten (Grunderwerbsteuer Niedersachsen 5 %, Notar/Grundbuch, Makler) und gewünschtem Eigenkapital-Anteil.
+- Geldmarkt-ETF bis zum Kaufjahr mit Steuer auf die Erträge (keine Teilfreistellung, Sparerpauschbetrag wird vor dem Kauf zuerst hier genutzt), Notgroschen bleibt liegen, weiteres Eigenkapital (z. B. Partnerin) zählt mit.
+- Zeigt Fortschritt, fehlenden Betrag, nötige Sparrate, Jahr der Zielerreichung, Kaufjahr-Auswahl sowie Darlehen, Beleihungsauslauf und Monatsrate.
+
