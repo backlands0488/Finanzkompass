@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.12.0';
+  var APP_VERSION = '1.12.1';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -1603,7 +1603,7 @@
       map: Object.assign({ datum: '', betrag: '', soll: '', haben: '', name: '', iban: '', text: '', art: '', kat: '', sj: '', auf: '', modus: 'betrag' }, D.csvMapping || {}),
       ueberschreiben: false, lernen: true };
     dlg.innerHTML = '<div class="dhead"><h2>Kontoumsätze importieren</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div>' +
-      '<div class="dbody" id="csvbody"><p>Export der apoBank (oder einer anderen Bank) auswählen: Excel (.xlsx) oder CSV. Die Spalten ordnest du im nächsten Schritt zu; die Zuordnung wird für künftige Importe gespeichert. Enthält die Datei eine Spalte „Kategorie“, „Steuerjahr“ oder „Aufteilung“, wird sie automatisch übernommen.</p><p class="muted small">App-Version ' + APP_VERSION + '</p>' +
+      '<div class="dbody" id="csvbody"><p>Export der apoBank (oder einer anderen Bank) auswählen: Excel (.xlsx) oder CSV. Die Spalten ordnest du im nächsten Schritt zu; die Zuordnung wird für künftige Importe gespeichert. Enthält die Datei eine Spalte „Kategorie“, „Steuerjahr“ oder „Aufteilung“, wird sie automatisch übernommen. Eine Tabelle mit den Spalten „Quartal“ und „Honorar“ wird als KVN-Bescheid erkannt und unter KVN eingetragen.</p><p class="muted small">App-Version ' + APP_VERSION + '</p>' +
       '<input type="file" id="csvfile" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div><div class="dfoot" id="csvfoot"><button class="btn" data-act="dlg-zu">Abbrechen</button></div>';
     dlg.showModal();
     $('#csvfile').addEventListener('change', function (e) {
@@ -1611,6 +1611,7 @@
       f.arrayBuffer().then(function (buf) {
         if (XLSX.istXlsx(buf)) {
           return XLSX.lesen(buf).then(function (bl) {
+            if (kvnBescheidImport(bl)) return;
             csv.typ = 'xlsx';
             csv.blaetter = bl;
             csv.blatt = Math.max(0, bl.findIndex(function (b) { return b.zeilen.length > 1; }));
@@ -1630,6 +1631,33 @@
         $('#csvbody').insertAdjacentHTML('beforeend', '<div class="note bad">Datei konnte nicht gelesen werden: ' + esc(err.message) + '</div>');
       });
     });
+  }
+  // KVN-Bescheide: Tabelle mit Spalte „Quartal“ und „Honorar …“ → Werte je Quartal unter KVN eintragen
+  function kvnBescheidImport(blaetter) {
+    var bl = blaetter.filter(function (b) { var k = (b.zeilen[0] || []).join('|'); return /quartal/i.test(k) && /honorar/i.test(k); })[0];
+    if (!bl) return false;
+    var kopf = bl.zeilen[0].map(function (x) { return String(x || '').toLowerCase(); });
+    var sp = function (re) { for (var i = 0; i < kopf.length; i++) if (re.test(kopf[i])) return i; return -1; };
+    var iQ = sp(/quartal/), iB = sp(/honorar/), iV = sp(/verwaltung/), iS = sp(/sonstig|sicherstellung/), iT = sp(/ti-?pausch/), iA = sp(/ausgezahlt/), iD = sp(/bescheid vom|datum/);
+    var zahl = function (z, i) { if (i < 0) return 0; var v = parseBetrag(z[i]); return isNaN(v) ? 0 : Math.abs(v); };
+    var ok = [], fehl = [];
+    bl.zeilen.slice(1).forEach(function (z, n) {
+      var q = String(z[iQ] || '').trim(); if (!q) return;
+      var m = q.match(/(\d{4})\s*[-\/ ]?\s*Q\s*([1-4])/i) || q.match(/Q\s*([1-4])\s*[-\/ ]\s*(\d{4})/i) || q.match(/^([1-4])\s*[\/.]\s*(\d{4})$/);
+      if (!m) { fehl.push('Zeile ' + (n + 2) + ': Quartal „' + q + '“ unklar'); return; }
+      var jahr = +(m[1].length === 4 ? m[1] : m[2]), qu = +(m[1].length === 4 ? m[2] : m[1]), key = jahr + '-Q' + qu;
+      var e = D.kvn[key] = D.kvn[key] || {};
+      e.brutto = zahl(z, iB); e.vk = zahl(z, iV); e.sonst = zahl(z, iS);
+      if (iT >= 0) e.ti = zahl(z, iT);
+      if (iD >= 0 && z[iD]) e.bescheid = String(z[iD]);
+      var netto = e.brutto - e.vk - e.sonst, soll = zahl(z, iA);
+      if (soll && Math.abs(soll - netto) > 0.02) fehl.push(key + ': ausgezahlt ' + eur(soll) + ', berechnet ' + eur(netto));
+      ok.push('Q' + qu + '/' + jahr);
+    });
+    $('#dlg').close();
+    if (ok.length) { ui.jahr = +ok[ok.length - 1].slice(-4); save(); location.hash = 'kvn'; }
+    toast(ok.length ? 'KVN-Bescheid übernommen: ' + ok.join(', ') + (fehl.length ? ' · ' + fehl.join(' · ') : '') : 'Keine Quartale erkannt' + (fehl.length ? ': ' + fehl.join(' · ') : ''));
+    return true;
   }
   function csvSpalten() { return (csv.rows[csv.kopf] || []).map(function (s, i) { return s || ('Spalte ' + (i + 1)); }); }
   function csvMappingZeigen() {
@@ -1948,20 +1976,21 @@
   function viewKVN() {
     var Y = ui.jahr, zufluss = [0, 0, 0, 0];
     D.buchungen.forEach(function (b) { if (b.kat === 'kvn' && +b.datum.slice(0, 4) === Y) zufluss[Math.floor((+b.datum.slice(5, 7) - 1) / 3)] += b.betrag; });
-    var sb = 0, sv = 0, ss = 0, sz = zufluss.reduce(function (s, x) { return s + x; }, 0), q, karten = '';
+    var sb = 0, sv = 0, ss = 0, sti = 0, sz = zufluss.reduce(function (s, x) { return s + x; }, 0), q, karten = '';
     var maxZ = Math.max.apply(null, zufluss.concat([1]));
     for (q = 1; q <= 4; q++) {
       var k = Y + '-Q' + q, e = D.kvn[k] || {}, netto = nz(e.brutto) - nz(e.vk) - nz(e.sonst);
-      sb += nz(e.brutto); sv += nz(e.vk); ss += nz(e.sonst);
+      sb += nz(e.brutto); sv += nz(e.vk); ss += nz(e.sonst); sti += nz(e.ti);
       karten += '<div class="card quartal"><div class="khead"><h2>Q' + q + '</h2><span class="muted small">Zufluss ' + eur(zufluss[q - 1]) + '</span></div>' +
         '<div class="qbar"><i style="width:' + (zufluss[q - 1] / maxZ * 100).toFixed(1) + '%"></i></div>' +
-        '<div class="fzgruppe">' + feldZeile('kvn.' + k + '.brutto', e.brutto, 'Honorar laut Bescheid') + feldZeile('kvn.' + k + '.vk', e.vk, 'Verwaltungskosten') + feldZeile('kvn.' + k + '.sonst', e.sonst, 'Sonstige Abzüge') + '</div>' +
-        (nz(e.brutto) ? '<p class="satz small">Netto aus dem Bescheid: <b>' + eur(netto) + '</b></p>' : '') + '</div>';
+        '<div class="fzgruppe">' + feldZeile('kvn.' + k + '.brutto', e.brutto, 'Honorar laut Bescheid') + feldZeile('kvn.' + k + '.vk', e.vk, 'Verwaltungskosten') + feldZeile('kvn.' + k + '.sonst', e.sonst, 'Sonstige Abzüge') + feldZeile('kvn.' + k + '.ti', e.ti, 'TI-Pauschale') + '</div>' +
+        (nz(e.brutto) ? '<p class="satz small">Netto aus dem Bescheid: <b>' + eur(netto) + '</b>' + (nz(e.ti) ? ' · mit TI-Pauschale <b>' + eur(netto + nz(e.ti)) + '</b>' : '') + (e.bescheid ? ' · Bescheid vom ' + esc(e.bescheid) : '') + '</p>' : '') + '</div>';
     }
     var h = '<h1>KVN ' + Y + '</h1>';
     h += '<div class="card hero">' + kopf('Zahlungseingang', 'Für die Steuer zählt, was auf dem Konto ankommt (nach Abzug der Verwaltungskosten). Die Bescheide zeigen, was du je Quartal erarbeitet hast. Abschläge und Restzahlungen eines Quartals kommen oft erst im Folgequartal oder Folgejahr.') +
-      '<div class="gross">' + eur(sz) + '</div><div class="pills"><span>Bescheide brutto <b>' + eur(sb) + '</b></span><span>Verwaltungskosten <b>' + eur(sv) + '</b></span>' + (ss ? '<span>Sonstiges <b>' + eur(ss) + '</b></span>' : '') + '</div></div>';
+      '<div class="gross">' + eur(sz) + '</div><div class="pills"><span>Bescheide brutto <b>' + eur(sb) + '</b></span><span>Verwaltungskosten <b>' + eur(sv) + '</b></span>' + (ss ? '<span>Sonstiges <b>' + eur(ss) + '</b></span>' : '') + (sti ? '<span>TI-Pauschalen <b>' + eur(sti) + '</b></span>' : '') + '</div></div>';
     h += '<div class="quartale">' + karten + '</div>';
+    h += '<div class="btns"><button class="btn" data-act="csv">Bescheid aus Excel übernehmen</button></div>';
     return h;
   }
 
