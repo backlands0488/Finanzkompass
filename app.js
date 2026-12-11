@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.12.1';
+  var APP_VERSION = '1.13.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -128,7 +128,18 @@
       hochrechnung: { methode: 'linear', kvnSitz: 0, kvnHon: 0, privSitz: 0, privHon: 0, urlaubRest: 0, manuell: {} },
       szenarien: [],
       csvMapping: null,
-      ziele: {}, ruecklage: {}, meilensteine: {}
+      ziele: {}, ruecklage: {}, meilensteine: {},
+      vorsorge: vorsorgeStandard()
+    };
+  }
+  // Altersvorsorge: persönliche Werte bleiben im Browser; im Code stehen nur allgemeine Vorgaben
+  function vorsorgeStandard() {
+    return {
+      geburt: '', alter: 67, ansicht: 'real',
+      pvw: { bisher62: 0, standJahr: new Date().getFullYear() - 1, quote: 0.1, mehr: 0, uef1: 1.178, ueberschuss: 0.005, nach62: 'ja' },
+      drv: { ep: 0, anpassung: 0.02 },
+      vbl: { vp: 0, wartezeit: 'offen' },
+      kv: { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 4.2, pkv: 0 }
     };
   }
   function migrate(d) {
@@ -136,6 +147,8 @@
     Object.keys(base).forEach(function (k) { if (d[k] == null) d[k] = base[k]; });
     d.settings = Object.assign(base.settings, d.settings);
     d.hochrechnung = Object.assign(base.hochrechnung, d.hochrechnung);
+    ['pvw', 'drv', 'vbl', 'kv'].forEach(function (k) { d.vorsorge[k] = Object.assign(base.vorsorge[k], d.vorsorge[k]); });
+    d.vorsorge = Object.assign(base.vorsorge, d.vorsorge);
     return d;
   }
   function loadLocal() {
@@ -605,6 +618,7 @@
 
   // ---------------------------------------------------------------- UI-Grundgerüst
   var ICON = {
+    alter: '<path d="M12 3v18M12 3c-4.4 0-8 3.6-8 8h16c0-4.4-3.6-8-8-8zM12 21c-1.7 0-2.5-1-2.5-2.2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     uebersicht: '<path d="M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z"/>',
     buchungen: '<path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>',
     steuer: '<path d="M7 3h10l4 4v14H3V3h4zm2 6h6M9 13h6M9 17h4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>',
@@ -628,8 +642,8 @@
   if (!TABS.some(function (t) { return t[0] === ui.tab; })) ui.tab = 'uebersicht';
 
   // Bereiche: Reihenfolge und Sichtbarkeit sind einstellbar. Unten (Handy) höchstens 4 + „Mehr“ (Material: 3–5 Ziele).
-  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen'];
-  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', daten: 'Einstellungen' };
+  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'alter'];
+  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', daten: 'Einstellungen' };
   function navOrdnung() {
     var s = D.settings.nav;
     if (!s || !s.order) s = D.settings.nav = { order: BEREICHE.slice(), aus: [] };
@@ -1611,7 +1625,7 @@
       f.arrayBuffer().then(function (buf) {
         if (XLSX.istXlsx(buf)) {
           return XLSX.lesen(buf).then(function (bl) {
-            if (kvnBescheidImport(bl)) return;
+            if (vorsorgeImport(bl) || kvnBescheidImport(bl)) return;
             csv.typ = 'xlsx';
             csv.blaetter = bl;
             csv.blatt = Math.max(0, bl.findIndex(function (b) { return b.zeilen.length > 1; }));
@@ -1633,6 +1647,31 @@
     });
   }
   // KVN-Bescheide: Tabelle mit Spalte „Quartal“ und „Honorar …“ → Werte je Quartal unter KVN eintragen
+  // Altersvorsorge-Startwerte: Tabelle mit Spalten „Angabe“ und „Wert“
+  function vorsorgeImport(blaetter) {
+    var bl = blaetter.filter(function (b) { var k = (b.zeilen[0] || []).join('|').toLowerCase(); return /angabe/.test(k) && /wert/.test(k); })[0];
+    if (!bl) return false;
+    var v = D.vorsorge, n = 0, zahl = function (x) { var s2 = String(x).trim(); var m = s2.match(/^(\d+)\s*\/\s*10$/); if (m) return +m[1] / 10; var z = parseBetrag(s2); return isNaN(z) ? 0 : z; };
+    var REGELN = [
+      [/geburt/, function (w) { var d = parseDatum(String(w)) || (/^\d{4}-\d{2}-\d{2}/.test(String(w)) ? String(w).slice(0, 10) : null); if (d) { v.geburt = d; return 1; } }],
+      [/(pvw|versorgungswerk).*anwartschaft|anwartschaft.*62/, function (w) { v.pvw.bisher62 = zahl(w); return 1; }],
+      [/stand|beiträge bis/, function (w) { var j = parseInt(w, 10); if (j > 1990) { v.pvw.standJahr = j; return 1; } }],
+      [/beitragsquotient|zehntel/, function (w) { v.pvw.quote = zahl(w); return 1; }],
+      [/mehrzahlung/, function (w) { v.pvw.mehr = zahl(w); return 1; }],
+      [/entgeltpunkte/, function (w) { v.drv.ep = zahl(w); return 1; }],
+      [/versorgungspunkte/, function (w) { v.vbl.vp = zahl(w); return 1; }],
+      [/wartezeit/, function (w) { var t = String(w).toLowerCase(); v.vbl.wartezeit = /^j/.test(t) ? 'ja' : /^n/.test(t) ? 'nein' : 'offen'; return 1; }]
+    ];
+    bl.zeilen.slice(1).forEach(function (z) {
+      var a = String(z[0] || '').toLowerCase(), w = z[1];
+      if (!a || w == null || w === '') return;
+      for (var i = 0; i < REGELN.length; i++) if (REGELN[i][0].test(a)) { if (REGELN[i][1](w)) n++; break; }
+    });
+    $('#dlg').close();
+    save(); location.hash = 'alter';
+    toast(n ? n + ' Angaben zur Altersvorsorge übernommen' : 'Keine bekannten Angaben gefunden');
+    return true;
+  }
   function kvnBescheidImport(blaetter) {
     var bl = blaetter.filter(function (b) { var k = (b.zeilen[0] || []).join('|'); return /quartal/i.test(k) && /honorar/i.test(k); })[0];
     if (!bl) return false;
@@ -1994,6 +2033,81 @@
     return h;
   }
 
+  // ---------------------------------------------------------------- Ansicht: Altersvorsorge
+  function vorsorgeEingabe(extraMehr) {
+    var v = D.vorsorge, hj = new Date().getFullYear();
+    return {
+      geburt: v.geburt, heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer,
+      pvw: { bisher62: nz(v.pvw.bisher62), standJahr: +v.pvw.standJahr || hj - 1, quote: nz(v.pvw.quote), mehrQuote: (nz(v.pvw.mehr) + (extraMehr || 0)) / Vorsorge.hoechstbeitrag(hj),
+        uef1: nz(v.pvw.uef1) || 1, ueberschuss: nz(v.pvw.ueberschuss), nach62: v.pvw.nach62 !== 'nein' },
+      drv: { ep: nz(v.drv.ep), anpassung: nz(v.drv.anpassung), rentenwert: 42.52 },
+      vbl: { vp: nz(v.vbl.vp), wartezeit: v.vbl.wartezeit },
+      kv: { status: v.kv.status, kv: nz(v.kv.kv), zb: nz(v.kv.zb), pv: nz(v.kv.pv), pkv: nz(v.kv.pkv), freibetrag: 197.75 }
+    };
+  }
+  function monatJahr(d) { return MONATE[d.getMonth()] + ' ' + d.getFullYear(); }
+  function viewAlter() {
+    var v = D.vorsorge, h = '<h1>Altersvorsorge</h1>';
+    var geb = '<label class="f"><span>Geburtsdatum</span><input type="date" data-bind="vorsorge.geburt" value="' + esc(v.geburt || '') + '"></label>';
+    if (!v.geburt) {
+      return h + '<div class="card hero">' + kopf('Was bleibt dir im Alter?', 'Die App rechnet Versorgungswerk, gesetzliche Rente und VBL zusammen – nach Kranken-/Pflegeversicherung und Steuer, in heutiger Kaufkraft. Deine Werte bleiben auf diesem Gerät.') +
+        '<p>Trag dein Geburtsdatum und die Werte aus deinen Bescheiden ein – oder übernimm sie aus einer Excel-Datei mit den Spalten „Angabe“ und „Wert“.</p><div class="row">' + geb + '</div>' +
+        '<div class="btns"><button class="btn" data-act="csv">Startwerte aus Excel übernehmen</button></div></div>';
+    }
+    var A = Math.min(70, Math.max(62, +v.alter || 67)), E = vorsorgeEingabe(), r = Vorsorge.rechne(E, A);
+    var nom = v.ansicht === 'nominal', f = function (x, faktor) { return nom ? x * faktor : x; };
+    var fv = r.voll.faktorNominal;
+    // Ergebnis
+    h += '<div class="card hero">' + kopf('Was bleibt dir im Alter?', 'Summe aus Versorgungswerk, gesetzlicher Rente und VBL, abzüglich Kranken- und Pflegeversicherung (als Rentner in der KVdR: auf die gesetzliche Rente die Hälfte, auf Versorgungswerk und VBL der volle Beitrag) und Einkommensteuer. „Heute“ heißt: in heutiger Kaufkraft bei ' + pct(D.settings.inflation) + ' Inflation. Gesetzliche Rente und VBL beginnen frühestens mit 67.', 'So wird gerechnet') +
+      '<div class="seg" style="margin-bottom:10px"><button data-act="vs-ansicht" data-v="real" aria-pressed="' + !nom + '">In heutigem Geld</button><button data-act="vs-ansicht" data-v="nominal" aria-pressed="' + nom + '">Nominal</button></div>' +
+      '<div class="gross">' + eur(f(r.voll.netto, fv)) + ' <small>im Monat ab ' + monatJahr(r.drv.beginn) + '</small></div>' +
+      '<div class="pills"><span>Brutto <b>' + eur(f(r.voll.brutto, fv)) + '</b></span><span>Kranken-/Pflegevers. <b>−' + eur(f(r.voll.kvpv, fv)) + '</b></span><span>Steuer <b>' + (r.voll.steuer >= 0.5 ? '−' : '') + eur(f(r.voll.steuer, fv)) + '</b></span></div>' +
+      (r.voll.freigrenze ? '<p class="satz small">Versorgungswerk und VBL liegen zusammen unter der Freigrenze (197,75 € in heutigem Geld) – darauf fallen keine Kranken- und Pflegebeiträge an.</p>' : '') +
+      (r.frueh ? '<p class="satz small">Von ' + monatJahr(r.pvw.beginn) + ' bis zur gesetzlichen Rente: nur Versorgungswerk, ' + eur(f(r.frueh.brutto, r.frueh.faktorNominal)) + ' brutto im Monat.</p>' : '') +
+      '<p class="muted small" style="margin:12px 0 4px">Versorgungswerk ab … Jahren</p><div class="jahrchips">' +
+      [62, 63, 64, 65, 66, 67, 68, 69, 70].map(function (a) { var x = Vorsorge.rechne(E, a); return '<button data-act="vs-alter" data-a="' + a + '" aria-pressed="' + (a === A) + '"><span>' + a + '</span><b>' + eur(f(x.voll.netto, x.voll.faktorNominal)) + '</b></button>'; }).join('') + '</div></div>';
+
+    // Bausteine
+    var plus1000 = Vorsorge.rechne(vorsorgeEingabe(1000), A).brutto.pvw - r.brutto.pvw;
+    var teil = function (titel, betrag, faktor, zeile2, infoText) {
+      return '<div class="card">' + kopf(titel, infoText) + '<div class="gross mittel">' + eur(f(betrag, faktor)) + ' <small>brutto im Monat</small></div><p class="muted small">' + zeile2 + '</p></div>';
+    };
+    h += '<div class="antworten">';
+    h += teil('Versorgungswerk', r.brutto.pvw, r.frueh ? r.frueh.faktorNominal : fv,
+      'ab ' + monatJahr(r.pvw.beginn) + ' · Generationenfaktor ' + r.pvw.gf.toFixed(4).replace('.', ',') + (r.pvw.zuschlag ? ' · Zuschlag +' + (r.pvw.zuschlag * 100).toFixed(2).replace('.', ',') + ' %' : '') +
+      '<br>Je 1.000 € Mehrzahlung jedes Jahr bis zur Rente: +' + eur(plus1000) + ' Rente im Monat (in heutigem Geld)',
+      'Satzung des PVW, § 29: Je Beitragsjahr entsteht ein Rentenbaustein (Beitragsquotient × Bemessungsfaktor nach Lebensalter). Die Summe wird mit dem Generationenfaktor (sinkt je Jahr ab 2023 um 0,0025) und dem Überschussfaktor ÜF1 gewichtet; Aufschub nach 62 bringt Zuschläge (Tabelle 3a). Die Rentenbausteine sind feste Eurobeträge – ohne Überschüsse verliert die Rente an Kaufkraft.');
+    h += teil('Gesetzliche Rente', r.brutto.drv, fv, 'ab ' + monatJahr(r.drv.beginn) + ' · ' + String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Rentenwert 42,52 €' + (r.drv.zuschlag ? ' · Zuschlag +' + Math.round(r.drv.zuschlag * 100) + ' %' : ''),
+      'Entgeltpunkte × aktueller Rentenwert (42,52 € seit 1.7.2026), jährlich angepasst mit ' + pct(nz(v.drv.anpassung)) + '. Regelaltersrente mit 67; für jeden Monat späteren Beginn 0,5 % Zuschlag. Eine vorzeitige Rente setzt 35 Versicherungsjahre voraus.');
+    h += teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Wartezeit nicht erfüllt – keine Rente.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Wartezeit (60 Monate) prüfen</b>' : '')),
+      'Betriebsrente der VBLklassik: Versorgungspunkte × 4 € Messbetrag, Beginn mit der gesetzlichen Rente. Voraussetzung sind 60 Umlage-/Beitragsmonate. Bis zum Rentenbeginn steigt sie nicht (außer Bonuspunkte) und verliert daher an Kaufkraft.');
+    h += '</div>';
+
+    // Eingaben
+    h += gruppeKarte('vs-pvw', 'Versorgungswerk – Angaben', eur(nz(v.pvw.quote) * Vorsorge.hoechstbeitrag(new Date().getFullYear()) / 12) + ' Pflichtbeitrag im Monat' + (nz(v.pvw.mehr) ? ' · Mehrzahlung ' + eur(nz(v.pvw.mehr)) + '/Jahr' : ''),
+      '<div class="fzgruppe">' + feldZeile('vorsorge.pvw.bisher62', v.pvw.bisher62, 'Anwartschaft zum 62. laut Bescheinigung (€/Monat)') + feldZeile('vorsorge.pvw.standJahr', v.pvw.standJahr, 'Beiträge darin bis Jahr') +
+      feldZeile('vorsorge.pvw.quote', v.pvw.quote, 'Beitragsquotient je Jahr', '0,1 = 1/10 des Höchstbeitrags') + feldZeile('vorsorge.pvw.mehr', v.pvw.mehr, 'Freiwillige Mehrzahlung (€/Jahr, heute)') +
+      feldZeile('vorsorge.pvw.uef1', v.pvw.uef1, 'Überschussfaktor ÜF1', 'aus deiner Bescheinigung zurückgerechnet') +
+      '<label class="fz"><span>Überschuss p. a. bis Rentenbeginn %</span><input type="number" step="0.25" data-bindpct="vorsorge.pvw.ueberschuss" value="' + nz(v.pvw.ueberschuss) * 100 + '"></label>' +
+      '<label class="fz"><span>Nach 62 weiter einzahlen</span><select data-bind="vorsorge.pvw.nach62"><option value="ja"' + (v.pvw.nach62 !== 'nein' ? ' selected' : '') + '>ja</option><option value="nein"' + (v.pvw.nach62 === 'nein' ? ' selected' : '') + '>nein</option></select></label></div>');
+    h += gruppeKarte('vs-drv', 'Gesetzliche Rente – Angaben', String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Anpassung ' + pct(nz(v.drv.anpassung)),
+      '<div class="fzgruppe">' + feldZeile('vorsorge.drv.ep', v.drv.ep, 'Entgeltpunkte laut Renteninformation') +
+      '<label class="fz"><span>Rentenanpassung p. a. %</span><input type="number" step="0.25" data-bindpct="vorsorge.drv.anpassung" value="' + nz(v.drv.anpassung) * 100 + '"></label></div>');
+    h += gruppeKarte('vs-vbl', 'VBL – Angaben', String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte · Wartezeit ' + ({ ja: 'erfüllt', nein: 'nicht erfüllt', offen: 'offen' })[v.vbl.wartezeit],
+      '<div class="fzgruppe">' + feldZeile('vorsorge.vbl.vp', v.vbl.vp, 'Versorgungspunkte') +
+      '<label class="fz"><span>Wartezeit 60 Monate erfüllt</span><select data-bind="vorsorge.vbl.wartezeit">' + [['ja', 'ja'], ['nein', 'nein'], ['offen', 'weiß nicht']].map(function (o) { return '<option value="' + o[0] + '"' + (v.vbl.wartezeit === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>');
+    var kvs = { kvdr: 'Rentner in der KVdR', freiwillig: 'freiwillig gesetzlich', pkv: 'privat versichert' };
+    h += gruppeKarte('vs-annahmen', 'Annahmen', kvs[v.kv.status] + ' · Inflation ' + pct(D.settings.inflation),
+      '<div class="row">' + geb + '</div><div class="fzgruppe">' +
+      '<label class="fz"><span>Krankenversicherung im Alter</span><select data-bind="vorsorge.kv.status">' + Object.keys(kvs).map(function (k) { return '<option value="' + k + '"' + (v.kv.status === k ? ' selected' : '') + '>' + kvs[k] + '</option>'; }).join('') + '</select></label>' +
+      (v.kv.status === 'pkv' ? feldZeile('vorsorge.kv.pkv', v.kv.pkv, 'PKV-Beitrag im Monat (heute)') :
+        feldZeile('vorsorge.kv.kv', v.kv.kv, 'KV allgemeiner Satz %') + feldZeile('vorsorge.kv.zb', v.kv.zb, 'Zusatzbeitrag %') + feldZeile('vorsorge.kv.pv', v.kv.pv, 'Pflegeversicherung %', 'kinderlos 4,2 %, mit Kind 3,6 %')) +
+      '<label class="fz"><span>Inflation % p. a.</span><input type="number" step="0.1" data-bindpct="settings.inflation" value="' + D.settings.inflation * 100 + '"></label></div>' +
+      '<p class="muted small">Steuer: Einzelveranlagung, Tarif 2026 in heutigem Geld, Besteuerungsanteil nach Rentenbeginn (2051: 96,5 %, 2056: 99 %), VBL voll steuerpflichtig (vereinfacht). Kranken-/Pflegeversicherung als Rentner in der KVdR mit Freibetrag für die VBL (197,75 €).</p>' +
+      '<div class="btns"><button class="btn" data-act="csv">Startwerte aus Excel übernehmen</button></div>');
+    return h;
+  }
+
   // ---------------------------------------------------------------- Ansicht: Planung
   function viewPlanung() {
     var H = D.hochrechnung, Y = new Date().getFullYear(), A = auswertung(Y);
@@ -2125,7 +2239,7 @@
     return h;
   }
 
-  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, daten: viewDaten };
+  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, daten: viewDaten };
 
   // ---------------------------------------------------------------- Zuordnen: eine Buchung nach der anderen
   var ritual = null;
@@ -2471,6 +2585,8 @@
         });
         break;
       }
+      case 'vs-alter': D.vorsorge.alter = +a.dataset.a; save(); break;
+      case 'vs-ansicht': D.vorsorge.ansicht = a.dataset.v; save(); break;
       case 'pausch-weg': D.pauschalen = D.pauschalen.filter(function (x) { return x.id !== a.dataset.id; }); save(); break;
       case 'sz-neu': { var s = szNeu('Szenario ' + (D.szenarien.length + 1)); D.szenarien.push(s); ui.szId = s.id; save(); break; }
       case 'sz-kopie': { var src = D.szenarien.filter(function (x) { return x.id === ui.szId; })[0]; var c = JSON.parse(JSON.stringify(src)); c.id = uid(); c.name = src.name + ' (Kopie)'; D.szenarien.push(c); ui.szId = c.id; save(); break; }

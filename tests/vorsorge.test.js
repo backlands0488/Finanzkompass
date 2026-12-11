@@ -1,0 +1,64 @@
+// Prüffälle für die Altersvorsorge-Rechnung (vorsorge.js). Aufruf: node tests/vorsorge.test.js
+// Nur allgemeine Regeln aus PVW-Satzung und Rentenrecht, keine persönlichen Daten.
+'use strict';
+var V = require('../vorsorge.js'), S = require('../steuer.js');
+var fehler = 0, n = 0;
+function gleich(name, ist, soll, tol) {
+  n++; tol = tol === undefined ? 0.005 : tol;
+  if (Math.abs(ist - soll) > tol) { fehler++; console.log('✗ ' + name + ': ' + ist + ' statt ' + soll); } else console.log('✓ ' + name);
+}
+function wahr(name, b) { n++; if (!b) { fehler++; console.log('✗ ' + name); } else console.log('✓ ' + name); }
+
+// Rentenbeginn: Erster des Monats nach Vollendung des Lebensjahres
+var b = V.rentenbeginn('1980-06-10', 67);
+wahr('Rentenbeginn 67 bei Geburt 10.6.1980 = 1.7.2047', b.getFullYear() === 2047 && b.getMonth() === 6 && b.getDate() === 1);
+var b1 = V.rentenbeginn('1980-06-01', 62);
+wahr('Geburt am 1.: Beginn am 1. des Geburtsmonats', b1.getFullYear() === 2042 && b1.getMonth() === 5);
+
+// PVW-Generationenfaktor (Satzung § 29 Abs. 3)
+gleich('GF Eintritt 2022', V.pvwGF(2022), 1);
+gleich('GF Eintritt 2023', V.pvwGF(2023), 0.9975, 1e-9);
+gleich('GF Eintritt 2051', V.pvwGF(2051), 0.9275, 1e-9);
+gleich('GF Mindestwert 0,85', V.pvwGF(2100), 0.85, 1e-9);
+// Tabellen
+gleich('Tabelle 4: Alter 36', V.PVW_BF[36], 1170.46);
+gleich('Tabelle 4: Alter 67', V.PVW_BF[67], 569.83);
+gleich('Tabelle 3a: 60 Monate', V.pvwZuschlag(60), 0.2449, 1e-9);
+gleich('Tabelle 3a: 96 Monate', V.pvwZuschlag(96), 0.4068, 1e-9);
+wahr('Tabelle 3a vollständig und steigend', V.PVW_ZUSCHLAG.length === 97 && V.PVW_ZUSCHLAG.every(function (x, i, a) { return !i || x > a[i - 1]; }));
+
+// PVW-Rente: ein einziger Baustein, Rente mit 62 ohne Überschuss
+var p = { geburt: '1980-06-10', heute: 2026, bisher62: 0, standJahr: 2025, quote: 0.1, uef1: 1, ueberschuss: 0, nach62: false };
+var r62 = V.pvw(p, 62), roh = 0;
+for (var y = 2026; y <= 2041; y++) roh += 0.1 * V.PVW_BF[y - 1980];
+gleich('PVW mit 62 = Bausteine × GF / 12', r62.monat, roh * V.pvwGF(2042) / 12, 0.01);
+var r67 = V.pvw(p, 67);
+gleich('PVW mit 67 ohne Weiterzahlung: nur Zuschlag + GF', r67.monat, roh * V.pvwGF(2047) * 1.2449 / 12, 0.01);
+wahr('Weiterzahlen nach 62 erhöht die Rente', V.pvw(Object.assign({}, p, { nach62: true }), 67).monat > r67.monat);
+gleich('Überschuss 0,5 % p. a. bis Rentenbeginn', V.pvw(Object.assign({}, p, { ueberschuss: 0.005 }), 62).monat, r62.monat * Math.pow(1.005, 2042 - 2026), 0.01);
+
+// DRV: Entgeltpunkte × Rentenwert, Zuschlag 0,5 %/Monat nach 67, Anpassung zum 1.7.
+gleich('DRV ohne Anpassung', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0 }, 67).monat, 425.2, 0.001);
+gleich('DRV Aufschub 12 Monate +6 %', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0 }, 68).monat, 425.2 * 1.06, 0.001);
+gleich('DRV Beginn 1.7.2047: 21 Anpassungen', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0.01 }, 67).monat, 425.2 * Math.pow(1.01, 21), 0.001);
+
+// Besteuerungsanteil
+gleich('Besteuerungsanteil 2023', V.besteuerungsanteil(2023), 0.825, 1e-9);
+gleich('Besteuerungsanteil 2056', V.besteuerungsanteil(2056), 0.99, 1e-9);
+gleich('Besteuerungsanteil 2058', V.besteuerungsanteil(2058), 1, 1e-9);
+
+// KV/PV in der KVdR
+var k = V.kvpv({ drv: 1000, pvw: 500, vbl: 300 }, { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 3.6, freibetrag: 200 });
+gleich('KVdR: KV', k.kv, 1000 * 0.175 / 2 + (500 + 100) * 0.175, 0.001);
+gleich('KVdR: PV', k.pv, 1800 * 0.036, 0.001);
+var k2 = V.kvpv({ drv: 1000, pvw: 150, vbl: 40 }, { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 3.6, freibetrag: 200 });
+wahr('Versorgungsbezüge unter der Freigrenze beitragsfrei', k2.freigrenze && Math.abs(k2.gesamt - 1000 * (0.0875 + 0.036)) < 0.001);
+var k3 = V.kvpv({ drv: 1000, pvw: 0, vbl: 0 }, { status: 'pkv', kv: 14.6, zb: 2.9, pkv: 600 });
+gleich('PKV: DRV-Zuschuss halber Satz', k3.gesamt, 600 - 87.5, 0.001);
+
+// Steuer im Alter: kleine Renten bleiben steuerfrei
+gleich('Steuerfrei unter dem Grundfreibetrag', V.steuer({ drv: 500, pvw: 300, vbl: 0 }, { drv: 2056, pvw: 2056 }, 80, S, 0.09).gesamt, 0);
+wahr('Größere Renten werden besteuert', V.steuer({ drv: 1500, pvw: 1500, vbl: 300 }, { drv: 2056, pvw: 2056 }, 300, S, 0.09).gesamt > 100);
+
+console.log('\n' + (n - fehler) + ' von ' + n + ' Prüffällen bestanden');
+process.exit(fehler ? 1 : 0);

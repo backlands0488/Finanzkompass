@@ -63,3 +63,12 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **§ 11 EStG:** „Abschlag Dezember JJJJ“ im Januar (bis 10.1.) erhält beim Import automatisch das Vorjahr als Steuerjahr; Hinweis bei abweichendem Steuerjahr außerhalb 22.12.–10.1.
 - **Umsatzsteuer:** Zähler für Lehre/Supervision und sonstige Einnahmen gegen die Kleinunternehmergrenze (25.000 €).
 - **Prüffälle:** `node tests/steuer.test.js` prüft Tarif 2026, Soli, Abgeltungsteuer und Parameter.
+
+## Stufe 2 – Altersvorsorge (ab 1.13.0)
+- Neuer Bereich **Altersvorsorge** (in der Leiste unter „Mehr“, per „Leiste anpassen“ verschiebbar).
+- Rechnet Versorgungswerk (PVW-Satzung § 29: Rentenbausteine nach Leistungstabelle 4, Generationenfaktor, ÜF1, Aufschubzuschläge nach Tabelle 3a), gesetzliche Rente (Entgeltpunkte × Rentenwert, Anpassung, Zuschlag nach 67) und VBL (Versorgungspunkte × 4 €) zusammen.
+- Netto nach Kranken-/Pflegeversicherung (KVdR, freiwillig gesetzlich oder privat) und Einkommensteuer (Besteuerungsanteil nach Rentenbeginn), standardmäßig in heutiger Kaufkraft, umschaltbar auf nominal.
+- Rentenbeginn des Versorgungswerks 62–70 wählbar; „Je 1.000 € Mehrzahlung“ zeigt den Effekt freiwilliger PVW-Zahlungen.
+- Persönliche Werte nur lokal; Übernahme per Excel mit den Spalten „Angabe“ und „Wert“.
+- Rechenkern `vorsorge.js`, Prüffälle: `node tests/vorsorge.test.js`.
+
