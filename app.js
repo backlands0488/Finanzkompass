@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.13.0';
+  var APP_VERSION = '1.13.1';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -2079,8 +2079,8 @@
       'Satzung des PVW, § 29: Je Beitragsjahr entsteht ein Rentenbaustein (Beitragsquotient × Bemessungsfaktor nach Lebensalter). Die Summe wird mit dem Generationenfaktor (sinkt je Jahr ab 2023 um 0,0025) und dem Überschussfaktor ÜF1 gewichtet; Aufschub nach 62 bringt Zuschläge (Tabelle 3a). Die Rentenbausteine sind feste Eurobeträge – ohne Überschüsse verliert die Rente an Kaufkraft.');
     h += teil('Gesetzliche Rente', r.brutto.drv, fv, 'ab ' + monatJahr(r.drv.beginn) + ' · ' + String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Rentenwert 42,52 €' + (r.drv.zuschlag ? ' · Zuschlag +' + Math.round(r.drv.zuschlag * 100) + ' %' : ''),
       'Entgeltpunkte × aktueller Rentenwert (42,52 € seit 1.7.2026), jährlich angepasst mit ' + pct(nz(v.drv.anpassung)) + '. Regelaltersrente mit 67; für jeden Monat späteren Beginn 0,5 % Zuschlag. Eine vorzeitige Rente setzt 35 Versicherungsjahre voraus.');
-    h += teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Wartezeit nicht erfüllt – keine Rente.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Wartezeit (60 Monate) prüfen</b>' : '')),
-      'Betriebsrente der VBLklassik: Versorgungspunkte × 4 € Messbetrag, Beginn mit der gesetzlichen Rente. Voraussetzung sind 60 Umlage-/Beitragsmonate. Bis zum Rentenbeginn steigt sie nicht (außer Bonuspunkte) und verliert daher an Kaufkraft.');
+    h += teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Kein Anspruch – keine Rente eingerechnet.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Anspruch bei der VBL klären</b>' : '')),
+      'Betriebsrente der VBLklassik: Versorgungspunkte × 4 € Messbetrag, Beginn mit der gesetzlichen Rente. Voraussetzung sind 60 Umlage-/Beitragsmonate (§ 34 VBL-Satzung). Weniger Monate reichen, soweit die Anwartschaft nach dem Betriebsrentengesetz unverfallbar ist (in der Regel: Pflichtversicherung mindestens 3 Jahre, Ausscheiden ab 2018 mit mindestens 21 Jahren) – das bestätigt die VBL. Bis zum Rentenbeginn steigt die Rente nicht und verliert daher an Kaufkraft; im Bezug steigt sie jährlich um 1 %.');
     h += '</div>';
 
     // Eingaben
@@ -2093,9 +2093,9 @@
     h += gruppeKarte('vs-drv', 'Gesetzliche Rente – Angaben', String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Anpassung ' + pct(nz(v.drv.anpassung)),
       '<div class="fzgruppe">' + feldZeile('vorsorge.drv.ep', v.drv.ep, 'Entgeltpunkte laut Renteninformation') +
       '<label class="fz"><span>Rentenanpassung p. a. %</span><input type="number" step="0.25" data-bindpct="vorsorge.drv.anpassung" value="' + nz(v.drv.anpassung) * 100 + '"></label></div>');
-    h += gruppeKarte('vs-vbl', 'VBL – Angaben', String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte · Wartezeit ' + ({ ja: 'erfüllt', nein: 'nicht erfüllt', offen: 'offen' })[v.vbl.wartezeit],
+    h += gruppeKarte('vs-vbl', 'VBL – Angaben', String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte · Anspruch ' + ({ ja: 'ja', nein: 'nein', offen: 'offen' })[v.vbl.wartezeit],
       '<div class="fzgruppe">' + feldZeile('vorsorge.vbl.vp', v.vbl.vp, 'Versorgungspunkte') +
-      '<label class="fz"><span>Wartezeit 60 Monate erfüllt</span><select data-bind="vorsorge.vbl.wartezeit">' + [['ja', 'ja'], ['nein', 'nein'], ['offen', 'weiß nicht']].map(function (o) { return '<option value="' + o[0] + '"' + (v.vbl.wartezeit === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>');
+      '<label class="fz"><span>Anspruch auf Betriebsrente<small>60 Monate erfüllt oder Anwartschaft unverfallbar</small></span><select data-bind="vorsorge.vbl.wartezeit">' + [['ja', 'ja'], ['nein', 'nein'], ['offen', 'weiß nicht']].map(function (o) { return '<option value="' + o[0] + '"' + (v.vbl.wartezeit === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>');
     var kvs = { kvdr: 'Rentner in der KVdR', freiwillig: 'freiwillig gesetzlich', pkv: 'privat versichert' };
     h += gruppeKarte('vs-annahmen', 'Annahmen', kvs[v.kv.status] + ' · Inflation ' + pct(D.settings.inflation),
       '<div class="row">' + geb + '</div><div class="fzgruppe">' +
