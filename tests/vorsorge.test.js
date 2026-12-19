@@ -55,6 +55,11 @@ gleich('Nach 62 weiter: 5/10', V.pvwFaktorMonat(ps, 2043 * 12, 67), 0.5, 1e-12);
 gleich('Ab Rentenbeginn kein Beitrag', V.pvwFaktorMonat(ps, 2042 * 12 + 6, 62), 0, 1e-12);
 gleich('Beitrag 2027 in €: 5/10 × 106.200 × 18,6 % / 12', V.pvwBeitragMonat(Object.assign({}, ps, { selbststaendigSeit: '2020-01' }), 2027, 0, 67), 823.05, 0.01);
 
+// ÜF1 aus der Hochrechnung der Anwartschaftsbescheinigung (synthetisch: Wert mit bekanntem ÜF1 erzeugen und zurückrechnen)
+var pk = { geburt: '1985-03-20', heute: 2026, bisher62: 12.5, standJahr: 2025, quote: 0.2, uef1: 1.137, ueberschuss: 0, nach62: 'weiter' };
+gleich('ÜF1 aus Hochrechnung zum 62. zurückgerechnet', V.pvwUef1AusHochrechnung(pk, V.pvw(pk, 62).monat), 1.137, 1e-9);
+gleich('Mehrzahlung höchstens 1,5 × Jahres-Höchstbeitrag 2027', V.pvwMehrMax(2027), 1.5 * 106200 * 0.186, 0.01);
+
 // DRV: Entgeltpunkte × Rentenwert, Zuschlag 0,5 %/Monat nach 67, Anpassung zum 1.7.
 gleich('DRV ohne Anpassung', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0 }, 67).monat, 425.2, 0.001);
 gleich('DRV Aufschub 12 Monate +6 %', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0 }, 68).monat, 425.2 * 1.06, 0.001);

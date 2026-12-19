@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.17.0';
+  var APP_VERSION = '1.18.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -142,7 +142,7 @@
   function vorsorgeStandard() {
     return {
       geburt: '', alter: 67, ansicht: 'real',
-      pvw: { bisher62: 0, standJahr: new Date().getFullYear() - 1, quote: 0.1, seit: '', verlaengerung: 'ja', quoteDanach: 0.5, mehr: 0, uef1: 1.178, ueberschuss: 0.005, nach62: 'weiter' },
+      pvw: { bisher62: 0, standJahr: new Date().getFullYear() - 1, quote: 0.1, seit: '', verlaengerung: 'ja', quoteDanach: 0.5, hochrechnung62: 0, mehr: 0, uef1: 1.178, ueberschuss: 0.005, nach62: 'weiter' },
       drv: { ep: 0, anpassung: 0.02 },
       vbl: { vp: 0, wartezeit: 'offen' },
       kv: { status: 'kvdr', kv: 14.6, zb: 2.9, pv: 4.2, pkv: 0 },
@@ -1679,6 +1679,7 @@
       [/geburt/, function (w) { var d = parseDatum(String(w)) || (/^\d{4}-\d{2}-\d{2}/.test(String(w)) ? String(w).slice(0, 10) : null); if (d) { v.geburt = d; return 1; } }],
       [/(pvw|versorgungswerk).*anwartschaft|anwartschaft.*62/, function (w) { v.pvw.bisher62 = zahl(w); return 1; }],
       [/stand|beiträge bis/, function (w) { var j = parseInt(w, 10); if (j > 1990) { v.pvw.standJahr = j; return 1; } }],
+      [/hochrechnung/, function (w) { v.pvw.hochrechnung62 = zahl(w); return 1; }],
       [/selbstständig|selbststaendig/, function (w) { var t = String(w).trim(), m = t.match(/^(\d{4})-(\d{1,2})/) || t.match(/^(\d{1,2})[.\/](\d{4})$/); if (m) { v.pvw.seit = m[1].length === 4 ? m[1] + '-' + ('0' + m[2]).slice(-2) : m[2] + '-' + ('0' + m[1]).slice(-2); return 1; } var d = parseDatum(t); if (d) { v.pvw.seit = d.slice(0, 7); return 1; } }],
       [/verlängerung|übergang/, function (w) { v.pvw.verlaengerung = /^n/i.test(String(w)) ? 'nein' : 'ja'; return 1; }],
       [/danach|regelpflicht/, function (w) { v.pvw.quoteDanach = Math.max(0.5, zahl(w)); return 1; }],
@@ -2068,6 +2069,15 @@
     var p = pvwPlanP(), A = Math.min(70, Math.max(62, +D.vorsorge.alter || 67)), bek = Math.min(y, RG_LETZTES);
     return Vorsorge.pvwQuotientJahr(p, y, A) * Vorsorge.hoechstbeitrag(bek) * Math.pow(1 + (w || 0), Math.max(0, y - bek));
   }
+  // ÜF1: aus der Hochrechnung der Anwartschaftsbescheinigung (zum 62., ohne Überschuss), sonst Eingabe
+  function pvwUef1() {
+    var v = D.vorsorge, w = nz(v.pvw.hochrechnung62);
+    if (w > 0 && v.geburt) {
+      var u = Vorsorge.pvwUef1AusHochrechnung({ geburt: v.geburt, heute: new Date().getFullYear(), bisher62: nz(v.pvw.bisher62), standJahr: +v.pvw.standJahr || new Date().getFullYear() - 1, quote: nz(v.pvw.quote) }, w);
+      if (u) return u;
+    }
+    return nz(v.pvw.uef1) || 1;
+  }
   function zehntel(q) { return Math.round(q * 10) + '/10'; }
   function vorsorgeEingabe(extraMehr) {
     var v = D.vorsorge, hj = new Date().getFullYear();
@@ -2075,7 +2085,7 @@
       geburt: v.geburt, heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer,
       pvw: { bisher62: nz(v.pvw.bisher62), standJahr: +v.pvw.standJahr || hj - 1, quote: nz(v.pvw.quote), mehrQuote: (nz(v.pvw.mehr) + (extraMehr || 0)) / Vorsorge.hoechstbeitrag(hj),
         selbststaendigSeit: v.pvw.seit || '', verlaengerung: v.pvw.verlaengerung === 'ja', quoteDanach: nz(v.pvw.quoteDanach) || 0.5,
-        uef1: nz(v.pvw.uef1) || 1, ueberschuss: nz(v.pvw.ueberschuss), nach62: v.pvw.nach62 || 'weiter' },
+        uef1: pvwUef1(), ueberschuss: nz(v.pvw.ueberschuss), nach62: v.pvw.nach62 || 'weiter' },
       drv: { ep: nz(v.drv.ep), anpassung: nz(v.drv.anpassung), rentenwert: 42.52 },
       vbl: { vp: nz(v.vbl.vp), wartezeit: v.vbl.wartezeit },
       kv: { status: v.kv.status, kv: nz(v.kv.kv), zb: nz(v.kv.zb), pv: nz(v.kv.pv), pkv: nz(v.kv.pkv), freibetrag: 197.75 },
@@ -2303,13 +2313,15 @@
     h += gruppeKarte('vs-pvw', 'Versorgungswerk – Angaben', pvwZus,
       (!planAn ? '<p class="satz small"><b>Trag ein, seit wann du selbstständig bist.</b> Der ermäßigte Beitrag gilt nur in den ersten drei Jahren (Satzung 2027, § 25), danach mindestens 5/10. Bis dahin rechnet die App durchgehend mit ' + zehntel(nz(v.pvw.quote)) + '.</p>' : '') +
       '<div class="fzgruppe">' + feldZeile('vorsorge.pvw.bisher62', v.pvw.bisher62, 'Anwartschaft zum 62. laut Bescheinigung (€/Monat)') + feldZeile('vorsorge.pvw.standJahr', v.pvw.standJahr, 'Beiträge darin bis Jahr') +
-      '<label class="fz"><span>Selbstständig seit<small>Beginn der Frist für den ermäßigten Beitrag</small></span><input type="month" data-bind="vorsorge.pvw.seit" value="' + esc(v.pvw.seit || '') + '"></label>' +
+      feldZeile('vorsorge.pvw.hochrechnung62', v.pvw.hochrechnung62, 'Hochrechnung zum 62. laut Bescheinigung (€/Monat)', 'Spalte „ohne zukünftige Überschussfaktoren“') +
+      '<label class="fz"><span>Selbstständig seit<small>laut PVW: Monat der Approbation</small></span><input type="month" data-bind="vorsorge.pvw.seit" value="' + esc(v.pvw.seit || '') + '"></label>' +
       '<label class="fz"><span>Ermäßigter Beitrag</span>' + sel2('vorsorge.pvw.quote', nz(v.pvw.quote), [[0.1, '1/10'], [0.2, '2/10'], [0.3, '3/10'], [0.4, '4/10']]) + '</label>' +
       '<label class="fz"><span>Zwei Jahre länger ermäßigt<small>Übergangsregel § 25 Abs. 5, Antrag bis 31.03.2027</small></span>' + sel2('vorsorge.pvw.verlaengerung', v.pvw.verlaengerung, [['ja', 'ja'], ['nein', 'nein']]) + '</label>' +
       '<label class="fz"><span>Danach (Regelpflichtbeitrag)</span>' + sel2('vorsorge.pvw.quoteDanach', Math.max(0.5, nz(v.pvw.quoteDanach)), [[0.5, '5/10'], [0.6, '6/10'], [0.7, '7/10'], [0.8, '8/10'], [0.9, '9/10'], [1, '10/10']]) + '</label>' +
       '<label class="fz"><span>Ab 62 bis Rentenbeginn<small>nur bei späterem Rentenbeginn</small></span>' + sel2('vorsorge.pvw.nach62', v.pvw.nach62, [['weiter', 'weiter'], ['ermaessigt', 'ermäßigt'], ['ruhen', 'ruhen']]) + '</label>' +
-      feldZeile('vorsorge.pvw.mehr', v.pvw.mehr, 'Freiwillige Mehrzahlung (€/Jahr, heute)') +
-      feldZeile('vorsorge.pvw.uef1', v.pvw.uef1, 'Überschussfaktor ÜF1', 'aus deiner Bescheinigung zurückgerechnet') +
+      feldZeile('vorsorge.pvw.mehr', v.pvw.mehr, 'Freiwillige Mehrzahlung (€/Jahr, heute)', 'höchstens ' + eur(Vorsorge.pvwMehrMax(hjP)) + ' im Jahr, Eingang bis 31.12.') +
+      (nz(v.pvw.hochrechnung62) > 0 ? '<p class="muted small">Überschussfaktor ÜF1 aus deiner Bescheinigung: <b>' + pvwUef1().toFixed(4).replace('.', ',') + '</b></p>'
+        : feldZeile('vorsorge.pvw.uef1', v.pvw.uef1, 'Überschussfaktor ÜF1', 'oder oben die Hochrechnung zum 62. eintragen')) +
       '<label class="fz"><span>Überschuss p. a. bis Rentenbeginn %</span><input type="number" step="0.25" data-bindpct="vorsorge.pvw.ueberschuss" value="' + nz(v.pvw.ueberschuss) * 100 + '"></label></div>');
     h += gruppeKarte('vs-drv', 'Gesetzliche Rente – Angaben', String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Anpassung ' + pct(nz(v.drv.anpassung)),
       '<div class="fzgruppe">' + feldZeile('vorsorge.drv.ep', v.drv.ep, 'Entgeltpunkte laut Renteninformation') +

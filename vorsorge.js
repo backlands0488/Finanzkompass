@@ -109,6 +109,17 @@
       ermEnde: ende === null ? null : new Date(Math.floor(ende / 12), ende % 12, 1) };
   }
 
+  /* Überschussfaktor ÜF1 aus der Hochrechnung der Anwartschaftsbescheinigung zurückrechnen.
+   * Die Bescheinigung rechnet mit dem aktuellen Beitragsquotienten bis zum 62. und ohne künftige Überschüsse:
+   * wert62 = bisher62 + (Summe neue Bausteine) × GF × ÜF1 / 12  →  ÜF1 linear lösbar. */
+  function pvwUef1AusHochrechnung(p, wert62) {
+    var q = Object.assign({}, p, { uef1: 1, ueberschuss: 0, mehrQuote: 0, selbststaendigSeit: '', nach62: 'weiter' });
+    var neu = pvw(q, 62).monat - (p.bisher62 || 0);
+    return neu > 0 && wert62 > (p.bisher62 || 0) ? (wert62 - (p.bisher62 || 0)) / neu : null;
+  }
+  // Freiwillige Mehrzahlungen: höchstens das 1,5-fache des jährlichen Höchstbeitrags (§ 26 Abs. 2)
+  function pvwMehrMax(jahr) { return 1.5 * hoechstbeitrag(jahr); }
+
   /* DRV-Regelaltersrente (Monat, nominal). Frühestens mit 67 (vorzeitige Rente setzt 35 Jahre voraus),
    * bei späterem Beginn 0,5 % Zuschlag je Monat. Anpassung jeweils zum 1. Juli ab 2027. */
   function drv(p, A) {
@@ -320,7 +331,7 @@
 
   return {
     PVW_BF: PVW_BF, PVW_ZUSCHLAG: PVW_ZUSCHLAG, hoechstbeitrag: hoechstbeitrag, rentenbeginn: rentenbeginn,
-    pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, pvwFaktorMonat: pvwFaktorMonat, pvwQuotientJahr: pvwQuotientJahr, pvwBeitragMonat: pvwBeitragMonat, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
+    pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, pvwFaktorMonat: pvwFaktorMonat, pvwQuotientJahr: pvwQuotientJahr, pvwBeitragMonat: pvwBeitragMonat, pvwUef1AusHochrechnung: pvwUef1AusHochrechnung, pvwMehrMax: pvwMehrMax, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
     besteuerungsanteil: besteuerungsanteil, avZulage: avZulage, avErstattung: avErstattung, entnahme: entnahme, depots: depots, eigenkapital: eigenkapital, rechne: rechne
   };
 });

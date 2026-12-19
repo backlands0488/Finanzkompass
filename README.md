@@ -90,3 +90,8 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - Rentenbausteine monatsgenau: Beitragsquotient je Kalenderjahr aus den Monatsfaktoren, Beiträge bis zum Monat vor Rentenbeginn (§ 36).
 - Planung und „Demnächst“ übernehmen den Beitrag aus dem Beitragsplan (z. B. Sprung auf 5/10 nach dem Ende der Ermäßigung).
 - Neue Angaben im Import „Angabe | Wert“: „Selbstständig seit“, „Verlängerung“, „Faktor danach“.
+
+## 1.18.0 – Abgleich mit der PVW-Anwartschaftsbescheinigung
+- Neues Feld „Hochrechnung zum 62. laut Bescheinigung“ (Spalte ohne zukünftige Überschussfaktoren): Die App rechnet daraus den Überschussfaktor ÜF1 zurück, statt ihn von Hand einzutragen.
+- Hinweis auf die Höchstgrenze freiwilliger Mehrzahlungen (1,5-facher Jahres-Höchstbeitrag, § 26 Abs. 2) und den Zahlungseingang bis 31.12.
+- Import „Angabe | Wert“ erkennt zusätzlich „Hochrechnung“.
