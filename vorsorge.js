@@ -1,6 +1,9 @@
 /* Finanzkompass – Altersvorsorge: Psychotherapeutenversorgungswerk (PVW), Deutsche Rentenversicherung (DRV), VBL.
  * Reine Rechenfunktionen ohne Oberfläche. Orientierungsrechnung – ersetzt keine Beratung.
- * PVW: Satzung ab 01.01.2026, § 29 (Rentenbausteine, Generationenfaktor, ÜF1), Leistungstabellen 4 und 3a.
+ * PVW: Satzung ab 01.01.2027 – § 36 (Rentenbausteine, Generationenfaktor, ÜF1), Leistungstabellen 4 und 3a;
+ *      Beiträge nach §§ 21, 24, 25, 29: ermäßigt (1/10–4/10) nur in den ersten drei Jahren der Selbstständigkeit
+ *      (Übergangsregel § 25 Abs. 5: auf Antrag zwei weitere Jahre), danach mindestens 5/10 (Regelpflichtbeitrag);
+ *      ab der Regelaltersgrenze bis zum Rentenbeginn: weiterzahlen, ermäßigt (§ 25 Abs. 1 Nr. 10) oder ruhen (§ 29 Abs. 1 Nr. 4).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -42,26 +45,68 @@
   function pvwGF(jahr) { return jahr <= 2022 ? 1 : Math.max(0.85, 1 - 0.0025 * (jahr - 2022)); }
   function pvwZuschlag(monate) { return monate <= 0 ? 0 : PVW_ZUSCHLAG[Math.min(96, monate)] / 100; }
 
+  // Monatsindex (Jahr × 12 + Monat 0–11) aus "JJJJ-MM" oder Date
+  function midx(x) {
+    if (x instanceof Date) return x.getFullYear() * 12 + x.getMonth();
+    var m = String(x || '').match(/^(\d{4})-(\d{1,2})/);
+    return m ? +m[1] * 12 + (+m[2] - 1) : null;
+  }
+  function nach62Modus(v) { return v === false || v === 'nein' || v === 'ruhen' ? 'ruhen' : v === 'ermaessigt' ? 'ermaessigt' : 'weiter'; }
+  /* Beitragsplan: letzter Monat mit ermäßigtem Beitrag (§ 25 Abs. 1 Nr. 1, ggf. + 2 Jahre nach § 25 Abs. 5).
+   * Ohne Beginn der Selbstständigkeit gilt der eingetragene Faktor durchgehend (wie bis Version 1.16). */
+  function pvwErmEnde(p) {
+    var s0 = midx(p.selbststaendigSeit);
+    return s0 === null ? null : s0 + 36 + (p.verlaengerung ? 24 : 0) - 1;
+  }
+  // Faktor (Zehntel des Höchstbeitrags) im Monat i; Rentenbeginn mit A Jahren
+  function pvwFaktorMonat(p, i, A) {
+    var b62 = midx(rentenbeginn(p.geburt, 62)), bA = midx(rentenbeginn(p.geburt, Math.max(62, A)));
+    if (i >= bA) return 0;
+    var ende = pvwErmEnde(p), erm = p.quote || 0, danach = Math.max(0.5, p.quoteDanach || 0.5);
+    var normal = ende === null || i <= ende ? erm : danach;
+    if (i >= b62) {
+      var mod = nach62Modus(p.nach62);
+      if (mod === 'ruhen') return 0;
+      if (mod === 'ermaessigt') return Math.min(normal, erm || 0.1);
+    }
+    return normal;
+  }
+  // Summe der Monatsfaktoren eines Kalenderjahres / 12 = Beitragsquotient ohne Mehrzahlung
+  function pvwQuotientJahr(p, jahr, A) {
+    var q = 0;
+    for (var m = 0; m < 12; m++) q += pvwFaktorMonat(p, jahr * 12 + m, A);
+    return q / 12;
+  }
+  // Pflichtbeitrag in € (nominal, Höchstbeitrag des Jahres; nach 2027 wie das letzte bekannte Jahr)
+  function pvwBeitragMonat(p, jahr, monat, A) { return pvwFaktorMonat(p, jahr * 12 + monat, A) * hoechstbeitrag(jahr) / 12; }
+
   /* PVW-Altersrente (Monat, nominal) bei Rentenbeginn mit A Jahren.
    * p: geburt, bisher62 (mtl. Anwartschaft zum 62. laut Bescheinigung), standJahr (letztes Beitragsjahr darin),
-   *    quote (Beitragsquotient je Jahr, z. B. 0,1), mehrQuote (zusätzlich), uef1, ueberschuss (p. a. bis Rentenbeginn),
-   *    nach62 (Beiträge bis zum Rentenbeginn weiterzahlen), heute (Jahr) */
+   *    quote (Faktor des ermäßigten bzw. aktuellen Beitrags, z. B. 0,1), selbststaendigSeit ("JJJJ-MM"), verlaengerung (bool),
+   *    quoteDanach (Faktor ab Ende der Ermäßigung, mind. 0,5), mehrQuote (zusätzlich je Jahr), uef1, ueberschuss (p. a.
+   *    bis Rentenbeginn), nach62 ('weiter' | 'ermaessigt' | 'ruhen'; alt: true/false), heute (Jahr) */
   function pvw(p, A) {
     var gj = datum(p.geburt).getFullYear();
     var b62 = rentenbeginn(p.geburt, 62), bA = rentenbeginn(p.geburt, Math.max(62, A));
     var uef1 = p.uef1 || 1;
     // bisherige Anwartschaft in Rohbausteine zurückrechnen (Bescheinigung enthält GF und ÜF1 bei Rentenbeginn mit 62)
     var roh = p.bisher62 ? p.bisher62 * 12 / (pvwGF(b62.getFullYear()) * uef1) : 0;
-    var ende = gj + Math.max(62, A) - 1;            // letztes Beitragsjahr: Lebensalter A−1 am 31.12.
-    if (p.nach62 === false) ende = Math.min(ende, gj + 61);
-    var q = Math.round(((p.quote || 0) + (p.mehrQuote || 0)) * 1000) / 1000;
-    for (var y = (p.standJahr || p.heute - 1) + 1; y <= ende; y++) {
-      var alter = Math.max(25, Math.min(70, y - gj));
-      roh += q * PVW_BF[alter];
+    var letzt = midx(bA) - 1;                       // letzter Beitragsmonat
+    var mehrBis = nach62Modus(p.nach62) === 'ruhen' ? Math.min(letzt, midx(b62) - 1) : letzt;
+    var beitraege = [];
+    for (var y = (p.standJahr || p.heute - 1) + 1; y * 12 <= letzt; y++) {
+      var alter = y - gj;
+      if (alter > 70) break;
+      var qj = pvwQuotientJahr(p, y, A) + (y * 12 <= mehrBis ? (p.mehrQuote || 0) : 0);
+      qj = Math.round(qj * 1000) / 1000;
+      roh += qj * PVW_BF[Math.max(25, Math.min(70, alter))];
+      beitraege.push({ jahr: y, quote: qj });
     }
     var gf = pvwGF(bA.getFullYear()), z = pvwZuschlag(monateZwischen(b62, bA));
     var ueb = Math.pow(1 + (p.ueberschuss || 0), Math.max(0, bA.getFullYear() - p.heute));
-    return { monat: roh * gf * uef1 * ueb * (1 + z) / 12, beginn: bA, gf: gf, zuschlag: z };
+    var ende = pvwErmEnde(p);
+    return { monat: roh * gf * uef1 * ueb * (1 + z) / 12, beginn: bA, gf: gf, zuschlag: z, beitraege: beitraege,
+      ermEnde: ende === null ? null : new Date(Math.floor(ende / 12), ende % 12, 1) };
   }
 
   /* DRV-Regelaltersrente (Monat, nominal). Frühestens mit 67 (vorzeitige Rente setzt 35 Jahre voraus),
@@ -275,7 +320,7 @@
 
   return {
     PVW_BF: PVW_BF, PVW_ZUSCHLAG: PVW_ZUSCHLAG, hoechstbeitrag: hoechstbeitrag, rentenbeginn: rentenbeginn,
-    pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
+    pvwGF: pvwGF, pvwZuschlag: pvwZuschlag, pvw: pvw, pvwFaktorMonat: pvwFaktorMonat, pvwQuotientJahr: pvwQuotientJahr, pvwBeitragMonat: pvwBeitragMonat, drv: drv, vbl: vbl, kvpv: kvpv, steuer: steuer,
     besteuerungsanteil: besteuerungsanteil, avZulage: avZulage, avErstattung: avErstattung, entnahme: entnahme, depots: depots, eigenkapital: eigenkapital, rechne: rechne
   };
 });

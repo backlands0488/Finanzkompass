@@ -83,3 +83,10 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **Wohin mit dem nächsten Euro?**: Je 100 € Netto-Aufwand im Monat das zusätzliche Netto im Alter für Aktien-ETF, Altersvorsorgedepot (inkl. Zulage und Erstattung) und Versorgungswerk (inkl. Steuerersparnis zum Grenzsteuersatz) sowie das zusätzliche Eigenkapital im Kaufjahr.
 - **Vermögen bis zur Rente**: Verlauf der Depots in heutigem Geld.
 
+
+## 1.17.0 – Versorgungswerk nach der Satzung 2027
+- Beitragsplan statt eines festen Beitragsquotienten: ermäßigter Beitrag (1/10–4/10) nur in den ersten drei Jahren der Selbstständigkeit (§ 25 Abs. 1 Nr. 1), optional zwei Jahre länger nach der Übergangsregel § 25 Abs. 5 (Antrag bis 31.03.2027), danach mindestens der Regelpflichtbeitrag 5/10 (§ 24).
+- Ab der Regelaltersgrenze bis zum Rentenbeginn: weiterzahlen, ermäßigt (§ 25 Abs. 1 Nr. 10) oder ruhen (§ 29 Abs. 1 Nr. 4).
+- Rentenbausteine monatsgenau: Beitragsquotient je Kalenderjahr aus den Monatsfaktoren, Beiträge bis zum Monat vor Rentenbeginn (§ 36).
+- Planung und „Demnächst“ übernehmen den Beitrag aus dem Beitragsplan (z. B. Sprung auf 5/10 nach dem Ende der Ermäßigung).
+- Neue Angaben im Import „Angabe | Wert“: „Selbstständig seit“, „Verlängerung“, „Faktor danach“.

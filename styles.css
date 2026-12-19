@@ -185,7 +185,7 @@ td.indent { padding-left: 22px; }
 /* Formulare */
 label.f { display: block; margin-bottom: 10px; }
 label.f > span { display: block; font-size: 12.5px; color: var(--ink-2); margin-bottom: 3px; }
-input[type=text], input[type=number], input[type=date], select, textarea {
+input[type=text], input[type=number], input[type=date], input[type=month], select, textarea {
   width: 100%; padding: 8px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--surface);
 }
@@ -741,7 +741,7 @@ details.mehr .mehrinhalt { padding: 0 18px 18px; }
 .seg { border: 0; background: var(--surface-2); border-radius: 999px; padding: 3px; gap: 2px; }
 .seg button { border: 0 !important; background: transparent; border-radius: 999px; padding: 7px 14px; font-weight: 600; font-size: var(--f-s); color: var(--ink-3); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
-input[type=text], input[type=number], input[type=date], select, textarea { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-klein); min-height: 44px; }
+input[type=text], input[type=number], input[type=date], input[type=month], select, textarea { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-klein); min-height: 44px; }
 label.fz input { min-height: 40px; }
 .pills span { background: var(--surface-2); }
 .stats > div { background: var(--surface-2); border-radius: var(--r-mittel); }
@@ -797,3 +797,4 @@ nav.tabs button[aria-current="page"] { background: var(--surface); color: var(--
 .gsleg span { color: var(--ink-2); min-width: 0; }
 .gsleg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; }
 .gsleg b { font-variant-numeric: tabular-nums; text-align: right; }
+label.fz input[type=month] { font-size: 14px; padding-left: 6px; padding-right: 4px; }

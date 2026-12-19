@@ -31,11 +31,29 @@ wahr('Tabelle 3a vollständig und steigend', V.PVW_ZUSCHLAG.length === 97 && V.P
 var p = { geburt: '1980-06-10', heute: 2026, bisher62: 0, standJahr: 2025, quote: 0.1, uef1: 1, ueberschuss: 0, nach62: false };
 var r62 = V.pvw(p, 62), roh = 0;
 for (var y = 2026; y <= 2041; y++) roh += 0.1 * V.PVW_BF[y - 1980];
+roh += 0.05 * V.PVW_BF[62];   // Januar–Juni 2042 bis zum Monat vor Rentenbeginn (1.7.2042)
 gleich('PVW mit 62 = Bausteine × GF / 12', r62.monat, roh * V.pvwGF(2042) / 12, 0.01);
 var r67 = V.pvw(p, 67);
 gleich('PVW mit 67 ohne Weiterzahlung: nur Zuschlag + GF', r67.monat, roh * V.pvwGF(2047) * 1.2449 / 12, 0.01);
 wahr('Weiterzahlen nach 62 erhöht die Rente', V.pvw(Object.assign({}, p, { nach62: true }), 67).monat > r67.monat);
 gleich('Überschuss 0,5 % p. a. bis Rentenbeginn', V.pvw(Object.assign({}, p, { ueberschuss: 0.005 }), 62).monat, r62.monat * Math.pow(1.005, 2042 - 2026), 0.01);
+
+// Satzung 2027: ermäßigter Beitrag nur in den ersten drei Jahren der Selbstständigkeit (+2 Jahre Übergang), danach mind. 5/10
+var ps = Object.assign({}, p, { selbststaendigSeit: '2026-04', verlaengerung: false, quoteDanach: 0.5, nach62: 'weiter' });
+gleich('Ermäßigt bis März 2029: Faktor im März 2029', V.pvwFaktorMonat(ps, 2029 * 12 + 2, 67), 0.1, 1e-12);
+gleich('Ab April 2029 Regelpflichtbeitrag 5/10', V.pvwFaktorMonat(ps, 2029 * 12 + 3, 67), 0.5, 1e-12);
+gleich('Beitragsquotient 2029 gemischt (3 × 1/10 + 9 × 5/10) / 12', V.pvwQuotientJahr(ps, 2029, 67), (0.3 + 4.5) / 12, 1e-12);
+var pv = Object.assign({}, ps, { verlaengerung: true });
+gleich('Mit Übergangsregel (§ 25 Abs. 5) ermäßigt bis März 2031', V.pvwFaktorMonat(pv, 2031 * 12 + 2, 67), 0.1, 1e-12);
+gleich('… und 5/10 ab April 2031', V.pvwFaktorMonat(pv, 2031 * 12 + 3, 67), 0.5, 1e-12);
+gleich('Faktor danach mindestens 5/10', V.pvwFaktorMonat(Object.assign({}, ps, { quoteDanach: 0.2 }), 2035 * 12, 67), 0.5, 1e-12);
+wahr('Regelpflichtbeitrag erhöht die Rente gegenüber dauerhaft 1/10', V.pvw(ps, 62).monat > V.pvw(Object.assign({}, ps, { selbststaendigSeit: '' }), 62).monat * 2);
+gleich('Ohne Beginn der Selbstständigkeit: Faktor durchgehend', V.pvwFaktorMonat(p, 2040 * 12, 67), 0.1, 1e-12);
+gleich('Nach 62 ruhen: kein Beitrag', V.pvwFaktorMonat(Object.assign({}, ps, { nach62: 'ruhen' }), 2043 * 12, 67), 0, 1e-12);
+gleich('Nach 62 ermäßigt: 1/10', V.pvwFaktorMonat(Object.assign({}, ps, { nach62: 'ermaessigt' }), 2043 * 12, 67), 0.1, 1e-12);
+gleich('Nach 62 weiter: 5/10', V.pvwFaktorMonat(ps, 2043 * 12, 67), 0.5, 1e-12);
+gleich('Ab Rentenbeginn kein Beitrag', V.pvwFaktorMonat(ps, 2042 * 12 + 6, 62), 0, 1e-12);
+gleich('Beitrag 2027 in €: 5/10 × 106.200 × 18,6 % / 12', V.pvwBeitragMonat(Object.assign({}, ps, { selbststaendigSeit: '2020-01' }), 2027, 0, 67), 823.05, 0.01);
 
 // DRV: Entgeltpunkte × Rentenwert, Zuschlag 0,5 %/Monat nach 67, Anpassung zum 1.7.
 gleich('DRV ohne Anpassung', V.drv({ geburt: '1980-06-10', ep: 10, anpassung: 0 }, 67).monat, 425.2, 0.001);
