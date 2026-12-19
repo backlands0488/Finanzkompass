@@ -134,5 +134,21 @@ wahr('Bei niedrigem Einkommen reicht die Zulage (keine Zusatzerstattung)', V.avE
   gleich('Notgroschen bleibt liegen', r4.ekNominal, 50000 - 20000 * Math.pow(1.02, 6), 0.01);
 })();
 
+// 1.19: Monatsraten und Einmalzahlungen im Eigenkapital-Rechner
+(function () {
+  var o = { heute: new Date(2026, 11, 1), inflation: 0.02, kist: 0, S: S, _intern: true };
+  var k = { kaufjahr: 2032, kaufpreis: 400000, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0, ekQuote: 0.2,
+    kapital: 10000, notgroschen: 0, sparrate: 800, dynamik: 0.01, rendite: 0.023, spb: 1000, weiteres: 0, zins: 0.04, tilgung: 0.02 };
+  var raten = {};
+  for (var y = 2027; y < 2032; y++) for (var m = 0; m < 12; m++) raten[y * 12 + m] = 800 * Math.pow(1.01, y - 2027);
+  var a = V.eigenkapital(k, o), b = V.eigenkapital(Object.assign({}, k, { raten: raten }), o);
+  gleich('Monatsraten = feste Sparrate mit Dynamik', b.ekNominal, a.ekNominal, 0.01);
+  var c = V.eigenkapital(Object.assign({}, k, { rendite: 0, einmal: [{ m: 2027 * 12 + 3, betrag: 41000 }] }), o);
+  var d = V.eigenkapital(Object.assign({}, k, { rendite: 0 }), o);
+  gleich('Einmalzahlung ohne Zins kommt voll an', c.ekNominal - d.ekNominal, 41000, 0.01);
+  var e = V.eigenkapital(Object.assign({}, k, { einmal: [{ m: 2027 * 12 + 3, betrag: 41000 }] }), o);
+  wahr('Einmalzahlung mit Zins bringt mehr als eingezahlt', e.ekNominal - a.ekNominal > 41000);
+})();
+
 console.log('\n' + (n - fehler) + ' von ' + n + ' Prüffällen bestanden');
 process.exit(fehler ? 1 : 0);

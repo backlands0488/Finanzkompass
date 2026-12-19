@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.18.0';
+  var APP_VERSION = '1.19.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -131,12 +131,14 @@
       ziele: {}, ruecklage: {}, meilensteine: {},
       vorsorge: vorsorgeStandard(),
       eigenkapital: ekStandard(),
-      gesamt: { konsum: 0, basis: 'planung' }
+      gesamt: { konsum: 0, basis: 'planung', verfManuell: 0 },
+      lebensplan: { ereignisse: [] }
     };
   }
   function ekStandard() {
     return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
-      kapital: 0, notgroschen: 0, sparrate: 0, dynamik: 0, rendite: 0.023, spb: 1000, weiteres: 0, zins: 0.043, tilgung: 0.02 };
+      kapital: 0, notgroschen: 0, sparrate: 0, dynamik: 0, rendite: 0.023, spb: 1000, weiteres: 0, zins: 0.043, tilgung: 0.02,
+      sparModus: 'fest', einmal: [] };
   }
   // Altersvorsorge: persönliche Werte bleiben im Browser; im Code stehen nur allgemeine Vorgaben
   function vorsorgeStandard() {
@@ -161,6 +163,9 @@
     d.vorsorge = Object.assign(base.vorsorge, d.vorsorge);
     d.eigenkapital = Object.assign(base.eigenkapital, d.eigenkapital);
     d.gesamt = Object.assign(base.gesamt, d.gesamt);
+    d.lebensplan = Object.assign(base.lebensplan, d.lebensplan);
+    if (!Array.isArray(d.lebensplan.ereignisse)) d.lebensplan.ereignisse = [];
+    if (!Array.isArray(d.eigenkapital.einmal)) d.eigenkapital.einmal = [];
     // bis 1.16: nach62 ja/nein
     if (d.vorsorge.pvw.nach62 === 'ja') d.vorsorge.pvw.nach62 = 'weiter';
     if (d.vorsorge.pvw.nach62 === 'nein') d.vorsorge.pvw.nach62 = 'ruhen';
@@ -2104,11 +2109,55 @@
     if (now - zvECache.t > 2000) { try { zvECache.v = auswertung(new Date().getFullYear()).R.zvE || 0; } catch (e) { zvECache.v = 0; } zvECache.t = now; }
     return zvECache.v;
   }
-  function ekAktiv() { var k = D.eigenkapital; return nz(k.kaufpreis) > 0 || nz(k.kapital) > 0 || nz(k.sparrate) > 0; }
+  function ekAktiv() { var k = D.eigenkapital; return nz(k.kaufpreis) > 0 || nz(k.kapital) > 0 || nz(k.sparrate) > 0 || k.sparModus === 'rest' || (k.einmal || []).length > 0; }
   function ekEingabe(extra) {
     var k = D.eigenkapital, z = {};
     ['kaufjahr', 'kaufpreis', 'preissteigerung', 'grest', 'notar', 'makler', 'ekQuote', 'kapital', 'notgroschen', 'sparrate', 'dynamik', 'rendite', 'spb', 'weiteres', 'zins', 'tilgung'].forEach(function (f) { z[f] = nz(k[f]); });
+    z.einmal = (k.einmal || []).map(function (e) { var m = monatIdx(e.am); return m === null ? null : { m: m, betrag: nz(e.betrag) }; }).filter(Boolean);
+    if (k.sparModus === 'rest') { var L = lebensplan(); z.raten = L.raten; z.ratenSonst = L.ratenSonst; }
     return Object.assign(z, extra || {});
+  }
+  function monatIdx(x) { var m = String(x || '').match(/^(\d{4})-(\d{1,2})/); return m ? +m[1] * 12 + (+m[2] - 1) : null; }
+  function monatText(i) { return MONATE[i % 12] + ' ' + Math.floor(i / 12); }
+
+  /* Lebensplan: Was bleibt im Monat für das Eigenkapital, Monat für Monat?
+   * Rest = verfügbar − Lebensbedarf − Aktien-ETF (mit jährlicher Steigerung) − Altersvorsorgedepot − Mehrzahlung Versorgungswerk
+   *        − Mehrbeitrag Versorgungswerk laut Beitragsplan (netto nach Steuerersparnis) − Mehrkosten aus den Ereignissen.
+   * Beträge nominal, ausgehend vom heutigen verfügbaren Betrag (ohne Einkommenssteigerung). */
+  var lpCache = { key: '', v: null };
+  function lebensplan() {
+    var heute = new Date(), key = (D.meta && D.meta.geaendert) + '|' + heute.getFullYear() + '-' + heute.getMonth();
+    if (lpCache.key === key && lpCache.v) return lpCache.v;
+    var B = gesamtBasis(), v = D.vorsorge;
+    var i0 = heute.getFullYear() * 12 + heute.getMonth() + 1, iEnde = (heute.getFullYear() + 26) * 12;
+    var grenz = B.A && B.A.R ? B.A.R.grenz : 0.42, A = Math.min(70, Math.max(62, +v.alter || 67));
+    var etfY0 = Math.max(+v.etf.start || heute.getFullYear() + 1, heute.getFullYear() + 1);
+    var pP = v.geburt ? pvwPlanP() : null, pvw0 = pP ? Vorsorge.pvwBeitragMonat(pP, heute.getFullYear(), heute.getMonth(), A) : 0;
+    var ev = (D.lebensplan.ereignisse || []).map(function (e) { return { name: e.name || 'Ereignis', ab: monatIdx(e.ab), bis: monatIdx(e.bis), betrag: nz(e.betrag) }; }).filter(function (e) { return e.ab !== null && e.betrag; });
+    var verf = B.q.monat, konsum = nz(D.gesamt.konsum), av = v.etf.av.aktiv !== 'nein' ? nz(v.etf.av.eigen) / 12 : 0, mehr = nz(v.pvw.mehr) / 12;
+    var teile = function (i) {
+      var y = Math.floor(i / 12), etf = nz(v.etf.frei.sparrate) * Math.pow(1 + nz(v.etf.frei.dynamik), Math.max(0, y - etfY0));
+      var pvwPlus = pP ? Math.max(0, Vorsorge.pvwBeitragMonat(pP, y, i % 12, A) - pvw0) * (1 - grenz) : 0;
+      var evSum = 0, evAktiv = [];
+      ev.forEach(function (e) { if (i >= e.ab && (e.bis === null || i <= e.bis)) { evSum += e.betrag; evAktiv.push(e.name); } });
+      return { verf: verf, konsum: konsum, etf: etf, av: av, mehr: mehr, pvwPlus: pvwPlus, ereignisse: evSum, aktiv: evAktiv, rest: verf - konsum - etf - av - mehr - pvwPlus - evSum };
+    };
+    var raten = {}, punkte = [], letzt = null;
+    for (var i = i0; i < iEnde; i++) {
+      var t = teile(i); raten[i] = t.rest;
+      var sig = Math.round(t.pvwPlus / 20) + '|' + t.aktiv.join(',');
+      if (sig !== letzt) {
+        var grund = punkte.length ? [] : ['ab jetzt'];
+        if (punkte.length) {
+          var vorher = teile(i - 1);
+          ev.forEach(function (e) { if (e.ab === i) grund.push(e.name); if (e.bis === i - 1) grund.push(e.name + ' endet'); });
+          if (Math.round(t.pvwPlus / 20) !== Math.round(vorher.pvwPlus / 20)) grund.push('Versorgungswerk-Beitrag ' + (t.pvwPlus > vorher.pvwPlus ? 'steigt' : 'sinkt'));
+        }
+        punkte.push({ i: i, grund: grund.join(' · '), t: t }); letzt = sig;
+      }
+    }
+    lpCache = { key: key, v: { B: B, raten: raten, ratenSonst: raten[iEnde - 1] || 0, punkte: punkte, teile: teile, i0: i0, grenz: grenz } };
+    return lpCache.v;
   }
   // ---------------------------------------------------------------- Ansicht: Gesamtsicht
   // Monatlich verfügbar nach Steuern und Pflichtvorsorge: Planung des Folgejahres (Szenario) oder Prognose des laufenden Jahres
@@ -2116,6 +2165,7 @@
     var hj = new Date().getFullYear(), sz = D.szenarien[0], quellen = [];
     if (sz && sz.jahre[hj + 1]) { var e = szRechne(sz, hj + 1); if (e.umsatz > 0) quellen.push({ id: 'planung', name: 'Planung ' + (hj + 1), monat: e.verfuegbar / 12 }); }
     var A = auswertung(hj); quellen.push({ id: 'prognose', name: 'Prognose ' + hj, monat: A.verfuegbar / 12, A: A });
+    if (nz(D.gesamt.verfManuell) > 0) quellen.push({ id: 'manuell', name: 'Eigener Wert', monat: nz(D.gesamt.verfManuell) });
     var q = quellen.filter(function (x) { return x.id === D.gesamt.basis; })[0] || quellen[0];
     return { q: q, quellen: quellen, A: A };
   }
@@ -2127,7 +2177,7 @@
       { n: 'Leben', w: konsum, f: 'var(--teil-kosten)' },
       { n: 'Aktien-ETF', w: nz(v.etf.frei.sparrate), f: 'var(--series-1)' },
       { n: 'Altersvorsorgedepot', w: avAn ? nz(v.etf.av.eigen) / 12 : 0, f: 'var(--series-2)' },
-      { n: 'Geldmarkt-ETF', w: nz(k.sparrate), f: 'var(--series-3)' },
+      { n: 'Geldmarkt-ETF', w: k.sparModus === 'rest' ? Math.max(0, lebensplan().punkte.length ? lebensplan().punkte[0].t.rest : 0) : nz(k.sparrate), f: 'var(--series-3)' },
       { n: 'Versorgungswerk extra', w: nz(v.pvw.mehr) / 12, f: 'var(--teil-vorsorge)' }
     ];
     var verplant = toepfe.reduce(function (s, t) { return s + t.w; }, 0), rest = verf - verplant;
@@ -2140,7 +2190,11 @@
       (basis > 0 ? '<div class="euro" role="img" aria-label="Aufteilung">' + balken.map(function (t) { return '<i style="width:' + (Math.max(0, t.w) / basis * 100).toFixed(2) + '%;background:' + t.f + '"></i>'; }).join('') + '</div>' +
         '<div class="gsleg">' + balken.map(function (t) { return '<span><i style="background:' + t.f + '"></i>' + t.n + '</span><b>' + eur(t.w) + '</b>'; }).join('') + '</div>' : '') +
       '<p class="satz small">' + (!konsum ? 'Trag unten ein, was du im Monat zum Leben brauchst.' : rest >= 0 ? 'Nach Lebensbedarf und Sparraten bleiben <b>' + eur(rest) + '</b> im Monat frei.' : '<b>Überplant um ' + eur(-rest) + ' im Monat</b> – Sparraten oder Lebensbedarf passen noch nicht zusammen.') + '</p>' +
-      '<div class="fzgruppe">' + feldZeile('gesamt.konsum', D.gesamt.konsum, 'Lebensbedarf im Monat (€)', 'privat, ohne Sparraten') + '</div></div>';
+      '<div class="fzgruppe">' + feldZeile('gesamt.konsum', D.gesamt.konsum, 'Lebensbedarf im Monat (€)', 'privat, ohne Sparraten') +
+      feldZeile('gesamt.verfManuell', D.gesamt.verfManuell, 'Verfügbar im Monat – eigener Wert (€)', 'optional, z. B. aus dem Finanzbericht; dann oben „Eigener Wert“ wählen') + '</div></div>';
+
+    // 1b. Lebensplan: Monatsrest im Zeitverlauf
+    h += lebensplanKarte();
 
     // 2. Wohin mit dem nächsten Euro?
     if (v.geburt) {
@@ -2165,7 +2219,9 @@
       var ekPlus = '';
       if (ekAktiv() && nz(k.kaufpreis)) {
         var opt0 = { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true };
-        var e0 = Vorsorge.eigenkapital(ekEingabe(), opt0), e1 = Vorsorge.eigenkapital(ekEingabe({ sparrate: nz(k.sparrate) + 100 }), opt0);
+        var z1 = ekEingabe();
+        if (z1.raten) { var r100 = {}; Object.keys(z1.raten).forEach(function (i) { r100[i] = z1.raten[i] + 100; }); z1.raten = r100; z1.ratenSonst += 100; } else z1.sparrate += 100;
+        var e0 = Vorsorge.eigenkapital(ekEingabe(), opt0), e1 = Vorsorge.eigenkapital(z1, opt0);
         ekPlus = '<div class="zahlung"><span><b>Geldmarkt-ETF</b><small>für die Immobilie · ' + Math.round(e0.anteil * 100) + ' % des Ziels bis ' + e0.kaufjahr + '</small></span><b>+' + eur(e1.ek - e0.ek) + ' Eigenkapital</b></div>';
       }
       h += '<div class="card">' + kopf('Wohin mit dem nächsten Euro?', 'Verglichen wird, was 100 € im Monat, die dich heute nach Steuern kosten, im Alter an zusätzlichem Netto bringen (ab ' + A + ', in heutigem Geld, nach Kranken-/Pflegeversicherung und Steuer). Beim Versorgungswerk zählt die Steuerersparnis heute (Grenzsteuersatz ' + Math.round(grenz * 100) + ' % inkl. Soli und Kirchensteuer), beim Altersvorsorgedepot Zulage und Erstattung. Die Erstattung kommt jeweils erst mit dem Steuerbescheid. Versorgungswerk zahlt lebenslang, die Depots bis zum gewählten Endalter.', 'So wird verglichen') +
@@ -2199,6 +2255,35 @@
     return h;
   }
 
+  function lebensplanKarte() {
+    var L = lebensplan(), k = D.eigenkapital, ev = D.lebensplan.ereignisse || [];
+    var liste = ev.length ? '<div class="zahlungen">' + ev.map(function (e, n) {
+      var p = 'lebensplan.ereignisse.' + n;
+      return '<div class="zahlung lpzeile"><div class="row">' +
+        '<label class="f"><span>Was</span><input type="text" data-bindtext="' + p + '.name" value="' + esc(e.name || '') + '"></label>' +
+        '<label class="f"><span>ab</span><input type="month" data-bindtext="' + p + '.ab" value="' + esc(e.ab || '') + '"></label>' +
+        '<label class="f"><span>Mehrkosten €/Monat</span><input type="number" step="any" inputmode="decimal" data-bind="' + p + '.betrag" value="' + (nz(e.betrag) || '') + '"></label></div>' +
+        '<button class="btn small danger" data-act="lp-weg" data-i="' + n + '" aria-label="Entfernen">×</button></div>';
+    }).join('') + '</div>' : '<p class="muted small">Noch keine Ereignisse. Beispiele: Kind (Mehrkosten nach Kindergeld), größere Wohnung (Mehrmiete), Ende einer Ausbildung (negativer Betrag = es wird frei).</p>';
+    var neu = '<div class="row" style="margin-top:8px"><label class="f"><span>Was</span><input type="text" id="lp-name" placeholder="z. B. 1. Kind"></label>' +
+      '<label class="f"><span>ab</span><input type="month" id="lp-ab"></label>' +
+      '<label class="f"><span>Mehrkosten €/Monat</span><input type="number" step="any" inputmode="decimal" id="lp-betrag" placeholder="z. B. 400"></label></div>' +
+      '<div class="btns"><button class="btn" data-act="lp-neu">Hinzufügen</button></div>';
+    var zeit = '<div class="zahlungen">' + L.punkte.slice(0, 12).map(function (pt) {
+      var t = pt.t, teile = ['Leben ' + eur(t.konsum), 'Aktien-ETF ' + eur(t.etf)];
+      if (t.av) teile.push('Altersvorsorgedepot ' + eur(t.av));
+      if (t.pvwPlus >= 20) teile.push('Versorgungswerk +' + eur(t.pvwPlus) + ' netto');
+      if (t.ereignisse) teile.push((t.aktiv.join(', ') || 'Ereignisse') + ' ' + eur(t.ereignisse));
+      return '<div class="zahlung"><span><b>ab ' + monatText(pt.i) + '</b><small>' + esc(pt.grund) + '<br>' + teile.join(' · ') + '</small></span><b class="' + (t.rest < 0 ? 'neg' : '') + '">' + (t.rest < 0 ? 'überplant ' + eur(-t.rest) : eur(t.rest)) + '</b></div>';
+    }).join('') + '</div>';
+    var negativ = L.punkte.filter(function (pt) { return pt.t.rest < 0; })[0];
+    return '<div class="card">' + kopf('Was im Monat bleibt – und wann es sich ändert', 'Ausgangspunkt ist der verfügbare Betrag von oben (' + eur(L.B.q.monat) + ', ' + esc(L.B.q.name) + '). Abgezogen werden Lebensbedarf, Aktien-ETF mit seiner jährlichen Steigerung, Altersvorsorgedepot, Mehrzahlung ins Versorgungswerk, der höhere Pflichtbeitrag laut Beitragsplan (netto nach Steuerersparnis zum Grenzsteuersatz ' + Math.round(L.grenz * 100) + ' %) und die Mehrkosten deiner Ereignisse. Beträge nominal, ohne Einkommenssteigerung.', 'So wird gerechnet') +
+      '<p class="muted small" style="margin-top:0">Rest im Monat – das ist, was fürs Eigenkapital bleibt:</p>' + zeit +
+      (negativ ? '<p class="note bad small">Ab ' + monatText(negativ.i) + ' reicht das Geld nicht für alle Sparraten. Dann die Aktien-ETF-Rate senken oder vom Eigenkapital zehren.</p>' : '') +
+      (k.sparModus !== 'rest' ? '<div class="btns"><button class="btn" data-act="set" data-path="eigenkapital.sparModus" data-v="rest">Als Sparrate fürs Eigenkapital übernehmen</button></div>' : '<p class="muted small">Der Eigenkapital-Rechner spart genau diesen Rest.</p>') +
+      '<h3>Ereignisse</h3>' + liste + neu + '</div>';
+  }
+
   // ---------------------------------------------------------------- Ansicht: Eigenkapital
   function viewEigenkapital() {
     var k = D.eigenkapital, h = '<h1>Eigenkapital</h1>', hj = new Date().getFullYear();
@@ -2218,7 +2303,7 @@
     var lage;
     if (r.anteil >= 1) lage = '<b>Ziel erreicht.</b> Darüber hinaus ' + eur(f(r.ek - r.ziel)) + ', die das Darlehen verkleinern.';
     else lage = 'Es fehlen ' + eur(f(r.ziel - r.ek)) + '.' + (r.noetigeSparrate ? ' Mit <b>' + eur(r.noetigeSparrate) + ' im Monat</b> wäre das Ziel ' + r.kaufjahr + ' erreicht.' : '') +
-      (r.zielJahr ? ' Mit der jetzigen Sparrate reicht es ' + r.zielJahr + '.' : (nz(k.sparrate) ? ' Mit der jetzigen Sparrate reicht es in den nächsten 25 Jahren nicht.' : ''));
+      (r.zielJahr ? ' Mit der jetzigen Sparrate reicht es ' + r.zielJahr + '.' : (nz(k.sparrate) || k.sparModus === 'rest' ? ' Mit der jetzigen Sparrate reicht es in den nächsten 25 Jahren nicht.' : ''));
     h += '<div class="card hero">' + kopf('Eigenkapital für die Immobilie', 'Ziel = Kaufnebenkosten (Grunderwerbsteuer, Notar/Grundbuch, Makler) + ' + Math.round(nz(k.ekQuote) * 100) + ' % des Kaufpreises. Verfügbar = Geldmarkt-ETF im Kaufjahr minus Notgroschen, der liegen bleibt, plus weiteres Eigenkapital. „In heutigem Geld“ heißt: Kaufkraft von heute bei ' + pct(D.settings.inflation) + ' Inflation; der Kaufpreis wächst mit ' + pct(nz(k.preissteigerung)) + ' pro Jahr.', 'So wird gerechnet') +
       '<div class="seg" style="margin-bottom:10px"><button data-act="ek-ansicht" data-v="real" aria-pressed="' + !nom + '">In heutigem Geld</button><button data-act="ek-ansicht" data-v="nominal" aria-pressed="' + nom + '">Nominal</button></div>' +
       '<div class="gross">' + eur(f(r.ek)) + ' <small>von ' + eur(f(r.ziel)) + ' im Jahr ' + r.kaufjahr + '</small></div>' +
@@ -2237,16 +2322,30 @@
       'Darlehen ' + eur(f(r.darlehen)) + ' · ' + Math.round(r.beleihung * 100) + ' % des Kaufpreises<br>' + pct(nz(k.zins)) + ' Zins, ' + pct(nz(k.tilgung)) + ' Anfangstilgung' + (nom ? '' : ' · nominal ' + eur(r.rateMonatNominal)),
       'Annuität: Darlehen × (Zins + Anfangstilgung) ÷ 12. Je mehr Eigenkapital, desto niedriger der Beleihungsauslauf – unter 80 % oder 60 % gibt es meist bessere Zinsen. Bauzinsen mit 10 Jahren Zinsbindung lagen Ende 2026 um 4,1–4,5 %.');
     h += teil('Geldmarkt-ETF', r.depot, 'im Kaufjahr',
-      'eingezahlt ' + eur(f(r.eingezahlt)) + ' · Zinserträge ' + eur(f(r.ertrag)) + ' · Steuer ' + eur(f(r.steuer)) + (nz(k.notgroschen) ? '<br>davon bleiben ' + eur(nom ? nz(k.notgroschen) * r.faktorNominal : nz(k.notgroschen)) + ' als Notgroschen liegen' : '') + (nz(k.weiteres) ? '<br>plus weiteres Eigenkapital ' + eur(f(nz(k.weiteres))) : ''),
+      'eingezahlt ' + eur(f(r.eingezahlt)) + ' · Zinserträge ' + eur(f(r.ertrag)) + ' · Steuer ' + eur(f(r.steuer)) + (nz(k.notgroschen) ? '<br>davon bleiben ' + eur(nom ? nz(k.notgroschen) * r.faktorNominal : nz(k.notgroschen)) + ' als Notreserve liegen' : '') + (nz(k.weiteres) ? '<br>plus weiteres Eigenkapital ' + eur(f(nz(k.weiteres))) : ''),
       'Geldmarkt-ETFs folgen dem Tageszins €STR (Ende 2026 rund 2,4 %) abzüglich geringer Kosten – sinkt der EZB-Zins, sinkt auch die Rendite. Erträge sind voll steuerpflichtig (keine Teilfreistellung); vor dem Kauf nutzt der Geldmarkt-ETF deinen Sparerpauschbetrag zuerst, der Rest bleibt dem Aktien-ETF.');
     h += '</div>';
 
     h += gruppeKarte('ek-ziel', 'Ziel – Angaben', eur(nz(k.kaufpreis)) + ' (heute) · Kauf ' + r.kaufjahr + ' · ' + Math.round(nz(k.ekQuote) * 100) + ' % + Nebenkosten', zielFelder);
-    h += gruppeKarte('ek-sparen', 'Sparen – Angaben', eur(nz(k.sparrate)) + ' im Monat · Rendite ' + pct(nz(k.rendite)),
-      '<div class="fzgruppe">' + feldZeile('eigenkapital.kapital', k.kapital, 'Geldmarkt-ETF heute (€)') + feldZeile('eigenkapital.notgroschen', k.notgroschen, 'davon Notgroschen, bleibt liegen (€)') +
-      feldZeile('eigenkapital.sparrate', k.sparrate, 'Sparrate (€/Monat)') + pz('eigenkapital.dynamik', k.dynamik, 'Sparrate steigt % p. a.') +
+    var restModus = k.sparModus === 'rest', L = restModus ? lebensplan() : null;
+    var einm = (k.einmal || []).length ? '<div class="zahlungen">' + k.einmal.map(function (e, n) {
+      var p = 'eigenkapital.einmal.' + n;
+      return '<div class="zahlung lpzeile"><div class="row"><label class="f"><span>Was</span><input type="text" data-bindtext="' + p + '.name" value="' + esc(e.name || '') + '"></label>' +
+        '<label class="f"><span>Monat</span><input type="month" data-bindtext="' + p + '.am" value="' + esc(e.am || '') + '"></label>' +
+        '<label class="f"><span>Betrag €</span><input type="number" step="any" inputmode="decimal" data-bind="' + p + '.betrag" value="' + (nz(e.betrag) || '') + '"></label></div>' +
+        '<button class="btn small danger" data-act="ek-einmal-weg" data-i="' + n + '" aria-label="Entfernen">×</button></div>';
+    }).join('') + '</div>' : '';
+    var einmNeu = '<div class="row" style="margin-top:8px"><label class="f"><span>Was</span><input type="text" id="ee-name" placeholder="z. B. Bausparvertrag"></label>' +
+      '<label class="f"><span>Monat</span><input type="month" id="ee-am"></label><label class="f"><span>Betrag €</span><input type="number" step="any" inputmode="decimal" id="ee-betrag"></label></div>' +
+      '<div class="btns"><button class="btn" data-act="ek-einmal-neu">Einmalzahlung hinzufügen</button></div>';
+    var modusFeld = '<label class="fz"><span>Sparrate<small>„Monatsrest“ übernimmt, was laut Gesamtsicht im Monat übrig bleibt – mit Kindern, Umzug und höherem Versorgungswerk-Beitrag</small></span><select data-bind="eigenkapital.sparModus"><option value="fest"' + (!restModus ? ' selected' : '') + '>fester Betrag</option><option value="rest"' + (restModus ? ' selected' : '') + '>Monatsrest aus der Gesamtsicht</option></select></label>';
+    var restInfo = restModus ? '<p class="muted small">Monatsrest laut <a href="#gesamt">Gesamtsicht</a>: ' + L.punkte.slice(0, 6).map(function (pt) { return 'ab ' + monatText(pt.i) + ' ' + eur(pt.t.rest); }).join(' · ') + '</p>' : '';
+    h += gruppeKarte('ek-sparen', 'Sparen – Angaben', (restModus ? 'Monatsrest (jetzt ' + eur(L.punkte.length ? L.punkte[0].t.rest : 0) + ')' : eur(nz(k.sparrate))) + ' im Monat · Rendite ' + pct(nz(k.rendite)) + ((k.einmal || []).length ? ' · ' + k.einmal.length + ' Einmalzahlung' + (k.einmal.length > 1 ? 'en' : '') : ''),
+      '<div class="fzgruppe">' + feldZeile('eigenkapital.kapital', k.kapital, 'Geldmarkt-ETF heute (€)') + feldZeile('eigenkapital.notgroschen', k.notgroschen, 'davon Notreserve, bleibt auch nach dem Kauf liegen (€)') + modusFeld +
+      (restModus ? '' : feldZeile('eigenkapital.sparrate', k.sparrate, 'Sparrate (€/Monat)') + pz('eigenkapital.dynamik', k.dynamik, 'Sparrate steigt % p. a.')) +
       pz('eigenkapital.rendite', k.rendite, 'Rendite nach Kosten % p. a.', 0.1, '€STR Ende 2026 ≈ 2,4 %') + feldZeile('eigenkapital.spb', k.spb, 'Sparerpauschbetrag dafür (€)', 'insgesamt 1.000 €, Rest für den Aktien-ETF') +
-      feldZeile('eigenkapital.weiteres', k.weiteres, 'Weiteres Eigenkapital zum Kauf (heute, €)', 'z. B. Anteil der Partnerin, Bausparguthaben, Schenkung') + '</div>' +
+      feldZeile('eigenkapital.weiteres', k.weiteres, 'Weiteres Eigenkapital zum Kauf (heute, €)', 'z. B. Anteil der Partnerin, Bausparguthaben, Schenkung') + '</div>' + restInfo +
+      '<h3>Einmalzahlungen in den Geldmarkt-ETF</h3>' + einm + einmNeu +
       '<p class="muted small">Auch das Altersvorsorgedepot kann für eine selbst genutzte Immobilie förderunschädlich entnommen werden; wie das später versteuert wird, ist noch nicht geklärt – deshalb hier nicht eingerechnet.</p>');
     h += gruppeKarte('ek-kredit', 'Finanzierung – Annahmen', pct(nz(k.zins)) + ' Zins · ' + pct(nz(k.tilgung)) + ' Tilgung',
       '<div class="fzgruppe">' + pz('eigenkapital.zins', k.zins, 'Sollzins % p. a.', 0.05) + pz('eigenkapital.tilgung', k.tilgung, 'Anfangstilgung % p. a.', 0.25) +
@@ -2833,6 +2932,19 @@
       }
       case 'vs-alter': D.vorsorge.alter = +a.dataset.a; save(); break;
       case 'gs-basis': D.gesamt.basis = a.dataset.v; save(); break;
+      case 'lp-neu': {
+        var ln = $('#lp-name').value.trim(), la = $('#lp-ab').value, lb = nz($('#lp-betrag').value);
+        if (!ln || !la || !lb) { toast('Bezeichnung, Monat und Betrag angeben'); break; }
+        D.lebensplan.ereignisse.push({ id: uid(), name: ln, ab: la, betrag: lb });
+        D.lebensplan.ereignisse.sort(function (x, y) { return x.ab < y.ab ? -1 : 1; }); save(); break;
+      }
+      case 'lp-weg': D.lebensplan.ereignisse.splice(+a.dataset.i, 1); save(); break;
+      case 'ek-einmal-neu': {
+        var en = $('#ee-name').value.trim(), ea = $('#ee-am').value, eb = nz($('#ee-betrag').value);
+        if (!en || !ea || !eb) { toast('Bezeichnung, Monat und Betrag angeben'); break; }
+        D.eigenkapital.einmal.push({ id: uid(), name: en, am: ea, betrag: eb }); save(); break;
+      }
+      case 'ek-einmal-weg': D.eigenkapital.einmal.splice(+a.dataset.i, 1); save(); break;
       case 'ek-jahr': D.eigenkapital.kaufjahr = +a.dataset.j; save(); break;
       case 'ek-ansicht': D.eigenkapital.ansicht = a.dataset.v; save(); break;
       case 'vs-ansicht': D.vorsorge.ansicht = a.dataset.v; save(); break;

@@ -95,3 +95,10 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - Neues Feld „Hochrechnung zum 62. laut Bescheinigung“ (Spalte ohne zukünftige Überschussfaktoren): Die App rechnet daraus den Überschussfaktor ÜF1 zurück, statt ihn von Hand einzutragen.
 - Hinweis auf die Höchstgrenze freiwilliger Mehrzahlungen (1,5-facher Jahres-Höchstbeitrag, § 26 Abs. 2) und den Zahlungseingang bis 31.12.
 - Import „Angabe | Wert“ erkennt zusätzlich „Hochrechnung“.
+
+## 1.19.0 – Lebensplan, Monatsrest und Einmalzahlungen
+- **Gesamtsicht → „Was im Monat bleibt – und wann es sich ändert“:** Ereignisse mit Monat und Mehrkosten (z. B. Kinder, größere Wohnung; negativ = es wird frei). Die App zeigt den Monatsrest für jede Phase – nach Lebensbedarf, Aktien-ETF mit jährlicher Steigerung, Altersvorsorgedepot und dem höheren Versorgungswerk-Beitrag laut Beitragsplan (netto nach Steuerersparnis) – und warnt, wenn er negativ wird.
+- **Verfügbar – eigener Wert:** optional ein fester Monatsbetrag (z. B. aus dem Finanzbericht) statt Planung oder Prognose.
+- **Eigenkapital:** Sparrate wahlweise „fester Betrag“ oder „Monatsrest aus der Gesamtsicht“; Einmalzahlungen mit Monat (z. B. Auszahlung des Bausparvertrags). „Notreserve“ bleibt auch nach dem Kauf liegen.
+- Rechenkern: `Vorsorge.eigenkapital` nimmt optional Monatsraten (`raten`) und Einmalzahlungen (`einmal`) entgegen; Prüffälle in `tests/vorsorge.test.js`.
+

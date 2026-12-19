@@ -250,16 +250,25 @@
 
   // ---------------------------------------------------------------- Eigenkapital: Geldmarkt-ETF für den Immobilienkauf
   /* k: { kaufjahr, kaufpreis (heute), preissteigerung, grest, notar, makler (in % als Anteil), ekQuote (Anteil am Kaufpreis zusätzlich zu den Nebenkosten),
-   *      kapital, notgroschen (heute, bleibt liegen), sparrate (Monat), dynamik, rendite (nach Kosten), spb, weiteres (heute), zins, tilgung }
+   *      kapital, notgroschen (heute, bleibt liegen), sparrate (Monat), dynamik, rendite (nach Kosten), spb, weiteres (heute), zins, tilgung,
+   *      raten (optional: Monatsindex Jahr×12+Monat → Rate in €, z. B. der Monatsrest aus dem Lebensplan; ersetzt sparrate/dynamik),
+   *      ratenSonst (Rate für Monate ohne Eintrag), einmal (optional: [{ m: Monatsindex, betrag }] Einmalzahlungen, nominal) }
    * o: { heute (Date), inflation, kist, S }  →  Beträge nominal im Kaufjahr und real (heutige Kaufkraft) */
   function eigenkapital(k, o) {
     var heute = o.heute || new Date(), hj = heute.getFullYear(), infl = o.inflation || 0;
     var Y0 = hj + 1, KJ = Math.max(Y0, k.kaufjahr || Y0 + 5), n = KJ - hj;
     var abg = o.S ? o.S.abgeltungSatz(o.kist || 0) : 0.26375;
     var V = k.kapital || 0, eingezahlt = V, ertrag = 0, steuer = 0, verlauf = [];
+    var einmal = (k.einmal || []).filter(function (e) { return e && isFinite(e.m) && e.betrag; });
     for (var y = Y0; y < KJ; y++) {
-      var rate = 12 * (k.sparrate || 0) * Math.pow(1 + (k.dynamik || 0), y - Y0);
-      var gewinn = V * (k.rendite || 0) + rate * (k.rendite || 0) / 2;       // Einzahlungen über das Jahr verteilt
+      var rate = 0, gewinn = V * (k.rendite || 0);
+      for (var mo = 0; mo < 12; mo++) {
+        var i = y * 12 + mo, rm;
+        if (k.raten) rm = k.raten[i] != null ? k.raten[i] : (k.ratenSonst || 0);
+        else rm = (k.sparrate || 0) * Math.pow(1 + (k.dynamik || 0), y - Y0);
+        einmal.forEach(function (e) { if (e.m === i) rm += e.betrag; });
+        rate += rm; gewinn += rm * (k.rendite || 0) * (11.5 - mo) / 12;      // Einzahlung zur Monatsmitte
+      }
       var st = Math.max(0, gewinn - (k.spb == null ? 1000 : k.spb)) * abg;   // keine Teilfreistellung; Vorabpauschale/Verkauf vereinfacht jährlich
       V += rate + gewinn - st; eingezahlt += rate; ertrag += gewinn; steuer += st;
       verlauf.push({ jahr: y + 1, wert: V });
@@ -274,7 +283,7 @@
     var rateMonat = darlehen * ((k.zins || 0) + (k.tilgung || 0)) / 12;
     // Sparrate, die das Ziel genau erreicht (lineare Suche über die Rate)
     var noetig = null;
-    if (!o._intern && ek < ziel && n > 1) {
+    if (!o._intern && !k.raten && ek < ziel && n > 1) {
       var lo = 0, hi = 50000;
       for (var i = 0; i < 40; i++) {
         var mid = (lo + hi) / 2, t = eigenkapital(Object.assign({}, k, { sparrate: mid }), Object.assign({}, o, { _intern: true }));
