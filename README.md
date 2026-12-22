@@ -35,14 +35,14 @@ Einnahmen, Ausgaben, Gewinn und Steuer der Praxis. Läuft als installierbare Web
 
 ## Bedienung
 
-- **Leiste:** unten (Handy) höchstens vier Bereiche plus „Mehr“; Standard Übersicht · Steuer · Planung · KVN. Reihenfolge und Sichtbarkeit unter ⚙ Einstellungen → Leiste anpassen (oder Mehr → Leiste anpassen).
+- **Leiste:** drei Hauptseiten – Heute · Buchungen · Planen. Alle weiteren Bereiche liegen unter „Planen“; Reihenfolge und Sichtbarkeit dort über „Bereiche ordnen“ oder ⚙ Einstellungen.
 - **Übersicht:** Karten – Was bleibt mir?, Steuerrücklage, Kurs, Demnächst (Steuertermine nach § 37 EStG mit offenem Rest laut Bescheid; erwartete Zahlungen der nächsten 5 Wochen aus regelmäßigen Buchungen – Partner werden auch bei abweichender Schreibweise erkannt, KVN getrennt nach Abschlag/Abschlag plus/Restzahlung/TI-Pauschale), Zuordnen, Monatsrückblick, Woher/Wohin, Fixkosten (automatisch erkannte wiederkehrende Zahlungen), Was wäre, wenn …, Details. Über „Übersicht anpassen“ verschieben und ausblenden.
 - **Steuer, KVN, Planung:** Ergebnis oben, Eingaben in aufklappbaren Gruppen mit Zusammenfassung; Erklärungen hinter „i“. Szenarien werden Jahr für Jahr bearbeitet.
 
 ## Darstellung, Bedienung, Sicherung
 
 - **Darstellung** (⚙ → Darstellung): Farbschema Automatisch, Hell, Gedimmt oder Dunkel; sechs ruhige Akzentfarben. Formensprache wie „Dein Leben“.
-- **Wischen** zwischen den Bereichen der Leiste (Handy). Die oberste sichtbare Seite ist die Startseite.
+- **Wischen** zwischen Heute, Buchungen und Planen (Handy). Die Startseite ist „Heute“.
 - **Zurück-Taste** schließt zuerst Blätter und Fenster, dann Unterseiten (Einstellungen), erst danach die App.
 - **Sicherung** (⚙ → Sicherung und Daten): automatisch alle 1/3/7/14/30 Tage als Download (beim nächsten Tippen, wenn fällig), „Teilen“ über das Android-Teilen-Menü, Wiederherstellen aus einer Sicherungsdatei.
 
@@ -52,7 +52,7 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 
 ## Dateien
 
-`index.html`, `styles.css`, `app.js` (Oberfläche und Auswertung), `steuer.js` (Steuer-Engine), `sw.js` (Offline-Betrieb), `manifest.webmanifest`, `icons/`.
+`index.html`, `styles.css`, `app.js` (Oberfläche und Auswertung), `steuer.js` (Steuer-Engine), `vorsorge.js` (Altersvorsorge und Eigenkapital), `heute.js` (Abweichungen, Steuer-Vorschau, To-dos), `sw.js` (Offline-Betrieb), `manifest.webmanifest`, `icons/`.
 
 ## Neu in 1.12.0
 - **Datenschutz:** Zahlungen von Patient·innen (Ausfallhonorar, Privat/Selbstzahler, Zahlungen auf eigene Rechnungen „Rechnung JJJJ-NNN“) werden beim Import und nachträglich pseudonymisiert (Name, IBAN, Zweck). Regeln mit diesen Namen werden entfernt. Abschaltbar unter Einstellungen → Datenschutz.
@@ -102,3 +102,13 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **Eigenkapital:** Sparrate wahlweise „fester Betrag“ oder „Monatsrest aus der Gesamtsicht“; Einmalzahlungen mit Monat (z. B. Auszahlung des Bausparvertrags). „Notreserve“ bleibt auch nach dem Kauf liegen.
 - Rechenkern: `Vorsorge.eigenkapital` nimmt optional Monatsraten (`raten`) und Einmalzahlungen (`einmal`) entgegen; Prüffälle in `tests/vorsorge.test.js`.
 
+## 2.0.0 – Heute · Buchungen · Planen
+- **Neue Startseite „Heute“** mit fünf Antworten: Einnahmen und Ausgaben des letzten vollen Monats gegen den Durchschnitt (Praxis, Steuer, Vorsorge getrennt), Abweichungen, Steuerrücklage, Eigenkapital im Quartal, To-dos. Einzelheiten öffnen sich als Blatt.
+- **Abweichungen:** erwartete Zahlung fehlt, Betrag weicht ab (Standard: ab 25 % und 50 €), neuer Empfänger ab 200 €, unbekannte Einzahlung, teurer Monat. „Passt“ hakt sie ab; Schwellen unter Einstellungen → Heute-Seite. Restzahlungen der KV und Honorare einzelner Personen werden nicht auf den Betrag geprüft.
+- **Steuer:** Tagesgeld und Monatsrate gegen die Vorauszahlungen der nächsten zwölf Monate und die erwartete Nachzahlung (Schätzung oder eigener Wert).
+- **Eigenkapital:** ab dem 15. des ersten Quartalsmonats Kontostand minus Puffer; davor der Plan aus dem Monatsrest. Eine eingetragene Umbuchung erhöht den Geldmarkt-ETF.
+- **To-dos:** automatisch (Umbuchung, Vorauszahlung, KV-Bescheid, geplante Einmalzahlungen) und eigene, auch mehrere Zeilen auf einmal und mit Datum am Anfang („31.03. Antrag abschicken“).
+- **Quartalsrückblick** in fünf Karten, **Meilensteine**, Bilder, die sich füllen (Glas, Haus). Bewegungen entfallen, wenn das Gerät weniger Bewegung wünscht.
+- **Ruhigere Bereiche:** KVN-Quartale eingeklappt; Altersvorsorge und Eigenkapital zeigen Ergebnis und Angaben in einer Karte; Formulare der Gesamtsicht hinter „ändern“; leere Planung ohne Null-Diagramm.
+- **Behoben:** Der Sparhinweis unter „Steuer“ berücksichtigt jetzt die eingetragene Rücklage.
+- Rechenkern `heute.js`, Prüffälle: `node tests/heute.test.js` (nur erfundene Daten).

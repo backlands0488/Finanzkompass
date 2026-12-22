@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '1.19.0';
+  var APP_VERSION = '2.0.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -132,8 +132,14 @@
       vorsorge: vorsorgeStandard(),
       eigenkapital: ekStandard(),
       gesamt: { konsum: 0, basis: 'planung', verfManuell: 0 },
-      lebensplan: { ereignisse: [] }
+      lebensplan: { ereignisse: [] },
+      heute: heuteStandard()
     };
+  }
+  // Seite „Heute“: eingetippte Kontostände, Schwellen, To-dos und Umbuchungen
+  function heuteStandard() {
+    return { start: isoHeute(), konto: { wert: 0, am: '' }, tagesgeld: { wert: 0, am: '' }, puffer: 0, steuerRate: 0, nachzahlung: '',
+      schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], msStart: false };
   }
   function ekStandard() {
     return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
@@ -164,6 +170,7 @@
     d.eigenkapital = Object.assign(base.eigenkapital, d.eigenkapital);
     d.gesamt = Object.assign(base.gesamt, d.gesamt);
     d.lebensplan = Object.assign(base.lebensplan, d.lebensplan);
+    d.heute = Object.assign(base.heute, d.heute);
     if (!Array.isArray(d.lebensplan.ereignisse)) d.lebensplan.ereignisse = [];
     if (!Array.isArray(d.eigenkapital.einmal)) d.eigenkapital.einmal = [];
     // bis 1.16: nach62 ja/nein
@@ -190,9 +197,9 @@
     return D.steuer[y];
   }
 
-  var speicherTimer = null;
+  var speicherTimer = null, speicherStand = 0;   // zählt jedes Speichern, damit Zwischenspeicher verfallen
   function save(ohneRender) {
-    datenschutzPass();
+    datenschutzPass(); speicherStand++;
     D.meta.geaendert = new Date().toISOString();
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(D));
@@ -207,7 +214,7 @@
     speicherTimer = setTimeout(dateiSchreiben, 800);
     statusAnzeigen();
     // Erst rendern, wenn der Fokus (z. B. nach Tab) beim nächsten Feld angekommen ist
-    if (!ohneRender) { clearTimeout(save.renderT); save.renderT = setTimeout(render, 0); }
+    if (!ohneRender) { clearTimeout(save.renderT); save.renderT = setTimeout(function () { if (ui.gedrueckt) ui.nachher = true; else render(); }, 0); }
   }
 
   // ---------------------------------------------------------------- Datei (File System Access API)
@@ -283,7 +290,7 @@
         if (lokalLeer || confirm('Die Datei enthält Daten vom ' + new Date(inhalt.meta.geaendert).toLocaleString('de-DE') +
           '. Sollen diese die Daten im Browser ersetzen?\n\nAbbrechen = Browser-Daten in die Datei schreiben.')) {
           zwischenstandSichern('vor dem Laden einer Datendatei');
-          D = inhalt;
+          D = migrate(inhalt);
           localStorage.setItem(STORE_KEY, JSON.stringify(D));
         }
       }
@@ -299,7 +306,7 @@
         if (inhalt && inhalt.meta && inhalt.meta.geaendert > D.meta.geaendert) {
           if (confirm('Die Datei ist neuer (' + new Date(inhalt.meta.geaendert).toLocaleString('de-DE') + ') als die Browser-Daten. Datei laden?')) {
             zwischenstandSichern('vor dem Laden einer neueren Datendatei');
-            D = inhalt; localStorage.setItem(STORE_KEY, JSON.stringify(D));
+            D = migrate(inhalt); localStorage.setItem(STORE_KEY, JSON.stringify(D));
           }
         }
         dateiStatus = 'verbunden';
@@ -450,7 +457,8 @@
       bezahlt: bezahlt, vzPlan: vzPlan, vzOffen: vzOffen, kistGezahlt: kistGezahlt,
       R: R, eingabe: eingabe, lohnNetto: lohnNetto, partnerNetto: partnerNetto, verfuegbar: verfuegbar,
       nochZuZahlen: nochZuZahlen, monateRest: monateRest,
-      ruecklageMonat: nochZuZahlen / monateRest,
+      luecke: Math.max(0, nochZuZahlen - (Y === curY ? nz(D.ruecklage.betrag) : 0)),
+      ruecklageMonat: Math.max(0, nochZuZahlen - (Y === curY ? nz(D.ruecklage.betrag) : 0)) / monateRest,
       ruecklageQuote: P.gewinn > 0 ? R.gesamt / (P.gewinn + Math.max(0, lohnNetto)) : 0,
       vergangen: Y < curY, zukunft: Y > curY
     };
@@ -640,6 +648,8 @@
 
   // ---------------------------------------------------------------- UI-Grundgerüst
   var ICON = {
+    heute: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>',
+    planen: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M15.5 8.5l-2 5-5 2 2-5z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>',
     gesamt: '<path d="M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM8 21h8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     eigenkapital: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     alter: '<path d="M12 3v18M12 3c-4.4 0-8 3.6-8 8h16c0-4.4-3.6-8-8-8zM12 21c-1.7 0-2.5-1-2.5-2.2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -650,12 +660,8 @@
     planung: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
     daten: '<path d="M12 3c4.4 0 8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3V6c0-1.7 3.6-3 8-3zm8 3c0 1.7-3.6 3-8 3S4 7.7 4 6m16 6c0 1.7-3.6 3-8 3s-8-1.3-8-3" stroke="currentColor" stroke-width="2" fill="none"/>'
   };
-  var TABS = [
-    ['uebersicht', 'Übersicht'], ['buchungen', 'Buchungen'], ['steuer', 'Steuer'],
-    ['kvn', 'KVN'], ['planung', 'Planung'], ['daten', 'Daten']
-  ];
   var ui = {
-    tab: (location.hash || '').replace('#', '') || 'uebersicht',
+    tab: (location.hash || '').replace('#', ''),
     jahr: new Date().getFullYear(),
     filter: { monat: '', kat: '', suche: '', limit: 200 },
     auswahl: null, // null = Auswahlmodus aus; sonst { id: true }
@@ -663,11 +669,12 @@
     wenn: { sitz: 0, urlaub: 0, ausg: 0 },
     szId: null
   };
-  if (!TABS.some(function (t) { return t[0] === ui.tab; })) ui.tab = 'uebersicht';
 
-  // Bereiche: Reihenfolge und Sichtbarkeit sind einstellbar. Unten (Handy) höchstens 4 + „Mehr“ (Material: 3–5 Ziele).
-  var BEREICHE = ['uebersicht', 'steuer', 'planung', 'kvn', 'buchungen', 'gesamt', 'alter', 'eigenkapital'];
-  var BEREICH_NAME = { uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', eigenkapital: 'Eigenkapital', gesamt: 'Gesamtsicht', daten: 'Einstellungen' };
+  // Drei Hauptseiten für den Alltag; alle weiteren Bereiche liegen unter „Planen“ (Reihenfolge und Sichtbarkeit einstellbar)
+  var HAUPT = ['heute', 'buchungen', 'planen'];
+  var BEREICHE = ['uebersicht', 'steuer', 'kvn', 'gesamt', 'eigenkapital', 'alter', 'planung'];
+  if (HAUPT.concat(BEREICHE, ['daten']).indexOf(ui.tab) < 0) ui.tab = 'heute';
+  var BEREICH_NAME = { heute: 'Heute', planen: 'Planen', uebersicht: 'Übersicht', buchungen: 'Buchungen', steuer: 'Steuer', kvn: 'KVN', planung: 'Planung', alter: 'Altersvorsorge', eigenkapital: 'Eigenkapital', gesamt: 'Gesamtsicht', daten: 'Einstellungen' };
   function navOrdnung() {
     var s = D.settings.nav;
     if (!s || !s.order) s = D.settings.nav = { order: BEREICHE.slice(), aus: [] };
@@ -682,50 +689,36 @@
     return '<button data-tab="' + id + '"' + (ui.tab === id ? ' aria-current="page"' : '') + (extra || '') + '><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON[id] + '</svg>' + BEREICH_NAME[id] + '</button>';
   }
   function navRendern() {
-    var vis = sichtbareBereiche();
-    var unten = vis.slice(0, 4), rest = vis.slice(4);
-    var mehrAktiv = ui.tab === 'daten' || rest.indexOf(ui.tab) >= 0 || (vis.indexOf(ui.tab) < 0 && ui.tab !== 'daten');
-    // Desktop: alle sichtbaren + Einstellungen; Handy: 4 + Mehr (per CSS gesteuert)
-    $('#tabs').innerHTML =
-      vis.map(function (id, i) { return navKnopf(id, i >= 4 ? ' class="nur-breit"' : ''); }).join('') +
-      '<button class="nur-schmal" data-act="mehr-blatt"' + (mehrAktiv ? ' aria-current="page"' : '') + '><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>Mehr</button>' +
+    // Handy: drei Hauptseiten; Desktop zusätzlich alle Bereiche und Einstellungen in der Seitenleiste
+    var vis = sichtbareBereiche(), haupt = HAUPT.indexOf(ui.tab) >= 0;
+    $('#tabs').innerHTML = HAUPT.map(function (id) { return navKnopf(id, id === 'planen' && !haupt && ui.tab !== 'daten' ? ' class="unter"' : ''); }).join('') +
+      '<div class="nav-trenner nur-breit"></div>' + vis.map(function (id) { return navKnopf(id, ' class="nur-breit"'); }).join('') +
       '<div class="nav-trenner nur-breit"></div>' + navKnopf('daten', ' class="nur-breit"');
-    void unten;
-  }
-  function mehrBlatt() {
-    var vis = sichtbareBereiche(), rest = vis.slice(4), aus = navOrdnung().aus;
-    var dlg = $('#dlg'); dlg.className = 'blatt'; dlg.onclose = null;
-    var zeile = function (id, zusatz) { return '<button class="blattzeile" data-tab="' + id + '"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON[id] + '</svg><span>' + BEREICH_NAME[id] + (zusatz || '') + '</span></button>'; };
-    dlg.innerHTML = '<div class="blattgriff"></div>' +
-      rest.map(function (id) { return zeile(id); }).join('') +
-      aus.map(function (id) { return zeile(id, ' <small>ausgeblendet</small>'); }).join('') +
-      zeile('daten') +
-      '<button class="blattzeile" data-act="anpassen" data-was="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="10" cy="17" r="2" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Leiste anpassen</span></button>';
-    dlg.showModal();
+    document.body.dataset.ansicht = ui.tab;
   }
 
   // Anpassen-Listen (Bereiche und Übersichtskarten): verschieben ↑↓, ein-/ausblenden
   function anpassenListe(was) {
     var s = was === 'nav' ? navOrdnung() : kartenOrdnung();
     var name = was === 'nav' ? function (id) { return BEREICH_NAME[id]; } : function (id) { return KARTEMAP[id].n; };
-    var fest = [], start = was === 'nav' ? sichtbareBereiche()[0] : null;
+    var fest = [];
     var h = '<ul class="anpassen">';
     s.order.forEach(function (id, i) {
       var an = s.aus.indexOf(id) < 0, istFest = fest.indexOf(id) >= 0;
       h += '<li class="' + (an ? '' : 'aus') + '">' +
         '<label class="schalter"><input type="checkbox" data-anp="' + was + '" data-id="' + id + '"' + (an ? ' checked' : '') + (istFest ? ' disabled' : '') + '><i></i></label>' +
-        '<span class="anpname">' + esc(name(id)) + (id === start ? ' <span class="pill">Start</span>' : '') + (was === 'nav' && an && sichtbareBereiche().indexOf(id) >= 4 ? ' <small>unter „Mehr“</small>' : '') + '</span>' +
+        '<span class="anpname">' + esc(name(id)) + '</span>' +
         '<button class="btn small" data-act="anp-hoch" data-was="' + was + '" data-id="' + id + '"' + (i === 0 || istFest ? ' disabled' : '') + ' aria-label="nach oben">↑</button>' +
         '<button class="btn small" data-act="anp-runter" data-was="' + was + '" data-id="' + id + '"' + (i === s.order.length - 1 || istFest ? ' disabled' : '') + ' aria-label="nach unten">↓</button></li>';
     });
     h += '</ul>';
-    if (was === 'nav') h += '<p class="muted small">Der oberste sichtbare Bereich öffnet sich beim Start. Auf dem Handy stehen die ersten vier unten, alle weiteren unter „Mehr“. Einstellungen erreichst du immer über ⚙ oben.</p>';
+    if (was === 'nav') h += '<p class="muted small">Reihenfolge und Auswahl auf der Seite „Planen“. Ausgeblendetes bleibt dort unter „Ausgeblendet“ erreichbar.</p>';
     else h += '<p class="muted small">Ausgeblendete Karten kannst du hier jederzeit wieder einschalten.</p>';
     return h;
   }
   function anpassenDialog(was) {
     var dlg = $('#dlg'); dlg.className = 'blatt'; dlg.onclose = null;
-    dlg.innerHTML = '<div class="dhead"><h2>' + (was === 'nav' ? 'Leiste anpassen' : 'Übersicht anpassen') + '</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody" id="anp-body">' + anpassenListe(was) + '</div>';
+    dlg.innerHTML = '<div class="dhead"><h2>' + (was === 'nav' ? 'Bereiche ordnen' : 'Übersicht anpassen') + '</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody" id="anp-body">' + anpassenListe(was) + '</div>';
     dlg.dataset.anp = was;
     if (!dlg.open) dlg.showModal();
   }
@@ -780,7 +773,7 @@
 
   // Auf dem Handy liegen die Bereiche der Leiste nebeneinander und rasten beim Wischen ein
   // (natives Scroll-Snapping wie in „Dein Leben“: folgt dem Finger, flüssig wie eine native App).
-  function seitenModus() { return schmal() && sichtbareBereiche().indexOf(ui.tab) >= 0; }
+  function seitenModus() { return schmal() && HAUPT.indexOf(ui.tab) >= 0; }
   ui.scroll = {};
   function seitenScrollMerken() {
     $$('#pager .page').forEach(function (p) { ui.scroll[p.dataset.seite] = p.scrollTop; });
@@ -792,7 +785,7 @@
     darstellungAnwenden(); navRendern(); jahreRendern(); statusAnzeigen();
     if (seitenModus()) {
       seitenScrollMerken();
-      var ids = sichtbareBereiche();
+      var ids = HAUPT;
       document.body.classList.add('paged');
       kopfHoehe();
       m.innerHTML = '<div class="pager" id="pager">' + ids.map(function (k) {
@@ -806,7 +799,8 @@
     } else {
       var scroll = window.scrollY;
       document.body.classList.remove('paged');
-      m.innerHTML = (VIEWS[ui.tab] || VIEWS.uebersicht)();
+      var unter = HAUPT.indexOf(ui.tab) < 0;
+      m.innerHTML = (unter ? '<button class="zurueck nur-schmal" data-act="zurueck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Zurück</button>' : '') + (VIEWS[ui.tab] || VIEWS.heute)();
       window.scrollTo(0, scroll);
     }
     if (fokus) {
@@ -833,13 +827,11 @@
   function kopfHoehe() { var t = $('.topbar'); if (t) document.documentElement.style.setProperty('--kopf', t.offsetHeight + 'px'); }
   // Leiste ohne Neuaufbau an die aktuelle Seite anpassen
   function navSync() {
-    var vis = sichtbareBereiche(), rest = vis.slice(4);
+    document.body.dataset.ansicht = ui.tab;
     $$('#tabs [data-tab]').forEach(function (b) { if (b.dataset.tab === ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-    var mehr = $('#tabs [data-act=mehr-blatt]');
-    if (mehr) { if (rest.indexOf(ui.tab) >= 0) mehr.setAttribute('aria-current', 'page'); else mehr.removeAttribute('aria-current'); }
   }
   function zuSeite(k) {
-    var pg = $('#pager'), ids = sichtbareBereiche();
+    var pg = $('#pager'), ids = HAUPT;
     var vonSeite = ids.indexOf(ui.tab) >= 0, zuUnterseite = ids.indexOf(k) < 0;
     ui.tab = k;
     // Einstellungen und ausgeblendete Bereiche wirken wie Unterseiten: Zurück führt zur vorherigen Seite
@@ -855,12 +847,13 @@
       else pg.scrollTo({ left: ziel, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       return;
     }
+    if (pg) seitenScrollMerken();
     render(); window.scrollTo(0, 0);
   }
   // Aktive Seite aus der Scrollposition ableiten (ohne Neuaufbau)
   document.addEventListener('scroll', function (e) {
     var pg = e.target; if (!pg || pg.id !== 'pager' || ui.springen) return;
-    var k = sichtbareBereiche()[Math.round(pg.scrollLeft / pg.clientWidth)];
+    var k = HAUPT[Math.round(pg.scrollLeft / pg.clientWidth)];
     if (k && k !== ui.tab) { ui.tab = k; history.replaceState(null, '', '#' + k); navSync(); }
   }, true);
   document.addEventListener('scrollend', function (e) { if (e.target && e.target.id === 'pager') ui.springen = false; }, true);
@@ -868,7 +861,7 @@
   window.addEventListener('resize', function () {
     kopfHoehe();
     if (schmal() !== warSchmal) { warSchmal = schmal(); render(); return; }
-    var pg = $('#pager'); if (pg && !ui.springen) pg.scrollLeft = sichtbareBereiche().indexOf(ui.tab) * pg.clientWidth;
+    var pg = $('#pager'); if (pg && !ui.springen) pg.scrollLeft = HAUPT.indexOf(ui.tab) * pg.clientWidth;
   });
 
   // ---------------------------------------------------------------- Bausteine
@@ -1064,13 +1057,15 @@
     return '<div class="card k-kurs halb tippbar" data-act="karte-blatt" data-k="kurs" role="button" tabindex="0" aria-label="Kurs im Detail">' + h + '</div>';
   }
   function karteBlattInhalt(k) {
+    var B = { 'h-monat': blattMonat, 'h-abw': blattAbw, 'h-steuer': blattSteuer, 'h-ek': blattEk, 'h-stand': blattStand, 'h-umb': blattUmb, 'h-meilen': blattMeilen };
+    if (B[k]) return B[k]();
     var A = auswertung(ui.jahr);
     return k === 'steuer' ? antwortSteuer(A) : antwortKurs(A);
   }
   function karteBlatt(k) {
     var dlg = $('#dlg'); dlg.className = 'blatt'; dlg.onclose = function () { delete dlg.dataset.blatt; };
     dlg.dataset.blatt = k;
-    dlg.innerHTML = '<div class="blattgriff"></div><div class="dhead"><h2>' + (k === 'steuer' ? 'Steuerrücklage' : 'Kurs') + ' ' + ui.jahr + '</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody" id="blatt-body">' + karteBlattInhalt(k) + '</div>';
+    dlg.innerHTML = '<div class="blattgriff"></div><div class="dhead"><h2>' + BLATT_TITEL[k] + (k.indexOf('h-') === 0 ? '' : ' ' + ui.jahr) + '</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody" id="blatt-body">' + karteBlattInhalt(k) + '</div>';
     if (!dlg.open) dlg.showModal();
   }
 
@@ -1235,7 +1230,8 @@
   function lageDatum(a, o) { return new Date(Math.floor(a / 12), a % 12, 1 + o, 12); }
   function medianOf(a) { var s = a.slice().sort(function (x, y) { return x - y; }), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
-  function wiederkehrend() {
+  function wiederkehrend() { return merke('wieder', wiederkehrendRechnen); }
+  function wiederkehrendRechnen() {
     var ref = null;
     D.buchungen.forEach(function (b) { if (!ref || b.datum > ref) ref = b.datum; });
     if (!ref) return [];
@@ -1312,7 +1308,9 @@
       var mittel = reihe.slice(-3).reduce(function (x, e) { return x + e.betrag; }, 0) / Math.min(3, reihe.length);
       name = name.replace(/\s+(GmbH|AG|SE|KG|Aktiengesellschaft|Limited|Ltd\.?|e\.\s?V\.|S\.a\.r\.l\.)(\s.*)?$/i, '').trim() || name;
       liste.push({ name: name, kat: s.kat, gruppe: gruppe(s.kat), art: s.art, rhythmus: rhythmus, notiz: notiz,
-        proMonat: mittel / schritt, typisch: betrag, naechst: naechst, n: reihe.length });
+        proMonat: mittel / schritt, typisch: betrag, naechst: naechst, n: reihe.length,
+        schritt: schritt, letzterBetrag: letzte.betrag, erwartet: Heute.iso(lageDatum(letzte.lage.a + schritt, o)),
+        ereignisse: reihe.map(function (e) { return { datum: e.datum, betrag: e.betrag, norm: s.art === 'ab' && e.texte.some(function (t) { return /abschlag plus/i.test(t); }) ? 37 / 24 : 1 }; }) });
     });
     return liste.sort(function (a, b) { return Math.abs(b.proMonat) - Math.abs(a.proMonat); });
   }
@@ -1494,7 +1492,7 @@
 
   function viewUebersicht() {
     var A = auswertung(ui.jahr), Y = ui.jahr;
-    var h = installHinweis();
+    var h = '';
     if (!D.buchungen.length) {
       return h + '<h1>Übersicht</h1><p class="lead">Noch keine Buchungen. Starte mit dem Import der apoBank-Umsätze (Excel oder CSV).</p>' +
         '<div class="card"><div class="btns"><button class="btn primary" data-act="csv">Kontoumsätze importieren</button><button class="btn" data-act="neu">Buchung anlegen</button>' +
@@ -1511,6 +1509,504 @@
     h += '<div class="anpassenlink"><button class="btn small" data-act="anpassen" data-was="karten">Übersicht anpassen</button></div>';
     if (!A.unkat && D.buchungen.length) meilenstein('zugeordnet-' + (D.meta.letzterImport || 'start'), 'Alles zugeordnet. Die Zahlen sind vollständig.');
     return h;
+  }
+
+  // ---------------------------------------------------------------- Ansicht: Heute
+  // Fünf Antworten für den Alltag. Jede Karte nennt nur das Ergebnis; Einzelheiten öffnen sich beim Antippen.
+  var MONAT_LANG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  function monatName(k, mitJahr) { return MONAT_LANG[+k.slice(5, 7) - 1] + (mitJahr ? ' ' + k.slice(0, 4) : ''); }
+  function qName(q, mitJahr) { return q.slice(5) + (mitJahr ? ' ' + q.slice(0, 4) : ''); }
+  function tagKurz(s) { return +s.slice(8, 10) + '. ' + MONATE[+s.slice(5, 7) - 1]; }
+  function ruhig() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); }
+
+  // Zwischenspeicher: gilt, bis sich die Daten oder der Tag ändern
+  var hCache = { key: '', v: {} };
+  function merke(name, fn) {
+    var key = speicherStand + '|' + D.meta.geaendert + '|' + D.buchungen.length + '|' + isoHeute();
+    if (hCache.key !== key) hCache = { key: key, v: {} };
+    if (!(name in hCache.v)) hCache.v[name] = fn();
+    return hCache.v[name];
+  }
+  function letzteBuchung() { return merke('ref', function () { var r = null; D.buchungen.forEach(function (b) { if (!r || b.datum > r) r = b.datum; }); return r; }); }
+
+  // Einnahmen und Ausgaben je Kalendermonat; nur abgeschlossene Monate zählen
+  function monatsReihe() {
+    return merke('monate', function () {
+      var m = {}, ref = letzteBuchung(), leer = function (k) { return { monat: k, ein: 0, praxis: 0, steuer: 0, vorsorge: 0, kats: {}, einKats: {} }; };
+      if (!ref) return [];
+      D.buchungen.forEach(function (b) {
+        var k = b.datum.slice(0, 7), g = gruppe(b.kat), o = m[k] || (m[k] = leer(k));
+        if (g === 'praxis_ein' || b.kat === 'lohn') { o.ein += b.betrag; o.einKats[b.kat] = (o.einKats[b.kat] || 0) + b.betrag; return; }
+        var t = g === 'praxis_aus' || g === 'praxis_inv' ? 'praxis' : g === 'steuer' ? 'steuer' : g === 'vorsorge' ? 'vorsorge' : null;
+        if (!t) return;
+        o[t] -= b.betrag; if (t !== 'steuer') o.kats[b.kat] = (o.kats[b.kat] || 0) - b.betrag;
+      });
+      var y = +ref.slice(0, 4), mm = +ref.slice(5, 7), letzterTag = new Date(y, mm, 0).getDate(), ende = +ref.slice(8, 10) >= letzterTag - 1 ? ref.slice(0, 7) : Heute.plusTage(ref.slice(0, 7) + '-01', -1).slice(0, 7);
+      var k = Object.keys(m).sort()[0], liste = [];
+      while (k <= ende) { var o = m[k] || leer(k); o.aus = o.praxis + o.steuer + o.vorsorge; o.rest = o.ein - o.aus; liste.push(o); k = Heute.plusTage(k + '-28', 7).slice(0, 7); }
+      return liste;
+    });
+  }
+  function ueblich() {
+    var l = monatsReihe().slice(-12), n = l.length || 1, o = { n: l.length };
+    ['ein', 'aus', 'praxis', 'steuer', 'vorsorge', 'rest'].forEach(function (f) { o[f] = l.reduce(function (s, x) { return s + x[f]; }, 0) / n; });
+    return o;
+  }
+
+  function abweichungen() {
+    return merke('abw', function () {
+      var mo = monatsReihe(), ref = letzteBuchung(); if (!mo.length) return [];
+      return Heute.abweichungen({
+        buchungen: D.buchungen, stroeme: wiederkehrend(), monate: mo, ref: ref, von: mo[mo.length - 1].monat + '-01',
+        prozent: nz(D.heute.schwelleP) || 0.25, euro: nz(D.heute.schwelleE) || 50, gross: nz(D.heute.gross) || 200,
+        gruppe: gruppe, partner: partnerName, schluessel: partnerSchluessel, passt: schluesselPasst,
+        eigeneRechnung: function (b) { return RE_RECHNUNG.test(String(b.text || '')) || istPatientenzahlung(b); }
+      });
+    });
+  }
+  function offeneAbweichungen() { return abweichungen().filter(function (a) { return !D.heute.gesehen[a.key]; }); }
+  function abwText(a) {
+    var n = esc(a.name || 'Ohne Namen');
+    if (a.art === 'fehlt') return { t: n + (a.gut ? ' wurde nicht abgebucht' : ' fehlt'), s: 'erwartet um den ' + tagKurz(a.datum) + ' · sonst ' + eur(Math.abs(a.sonst)) };
+    if (a.art === 'betrag') return { t: n + ': ' + eur(Math.abs(a.ist)), s: 'sonst etwa ' + eur(Math.abs(a.sonst)) + ' · ' + tagKurz(a.datum) };
+    if (a.art === 'ausgabe') return { t: n + ': ' + eur(-a.ist), s: 'zum ersten Mal · ' + tagKurz(a.datum) };
+    if (a.art === 'einzahlung') return { t: n + ': +' + eur(a.ist), s: 'unbekannter Absender · ' + tagKurz(a.datum) };
+    return { t: monatName(a.name) + ' war teurer: ' + eur(a.ist), s: 'sonst etwa ' + eur(a.sonst) + (a.kat ? ' · vor allem ' + esc(katName(a.kat)) : '') };
+  }
+  function abwZeile(a) {
+    var x = abwText(a);
+    return '<div class="abw' + (a.gut ? ' gut' : '') + '"><button class="abwtext" data-act="abw-zeigen" data-k="' + esc(a.key) + '"><b>' + x.t + '</b><small>' + x.s + '</small></button>' +
+      '<button class="btn small" data-act="abw-ok" data-k="' + esc(a.key) + '" aria-label="Als geprüft abhaken">Passt</button></div>';
+  }
+
+  // Steuer: Vorauszahlungen der nächsten zwölf Monate gegen Tagesgeld und Monatsrate
+  function vzBetrag(y) {
+    var p = function (S) { return S && S.vz ? nz(S.vz.est) + nz(S.vz.soli) + nz(S.vz.kist) : 0; };
+    if (p(D.steuer[y])) return { w: p(D.steuer[y]) / 4, sicher: true };
+    for (var i = y - 1; i >= y - 2; i--) if (p(D.steuer[i])) return { w: p(D.steuer[i]) / 4, sicher: false, wie: i };
+    return { w: 0, sicher: false };
+  }
+  function vzTermine(von, bis) {
+    var l = [];
+    for (var y = +von.slice(0, 4); y <= +bis.slice(0, 4); y++) ['03', '06', '09', '12'].forEach(function (m) {
+      var am = y + '-' + m + '-10', v = vzBetrag(y);
+      if (am > von && am <= bis && v.w > 0) l.push({ am: am, betrag: v.w, name: 'Vorauszahlung', sicher: v.sicher, wie: v.wie });
+    });
+    return l;
+  }
+  function steuerLage() {
+    return merke('steuer', function () {
+      var H = D.heute, heute = isoHeute(), y = +heute.slice(0, 4), an = !!H.tagesgeld.am, standAm = H.tagesgeld.am || heute;
+      var ohne = [], nz1 = H.nachzahlung;
+      if (nz1 !== '' && nz1 !== null && nz1 !== undefined) { if (nz(nz1) > 0) ohne.push({ betrag: nz(nz1), name: 'Nachzahlung (dein Wert)', y: null }); }
+      else [y - 1, y].forEach(function (j) {
+        if (!hatJahr(j) || (j === y && +heute.slice(5, 7) < 10)) return;
+        var o = auswertung(j).R.offenGesamt; if (o > 50) ohne.push({ betrag: o, name: 'Nachzahlung ' + j, y: j });
+      });
+      var t = vzTermine(standAm, Heute.plusTage(heute, 366));
+      var v = Heute.steuerVorschau({ stand: nz(H.tagesgeld.wert), standAm: standAm, rate: nz(H.steuerRate), termine: t, ohneTermin: ohne, heute: heute });
+      return { an: an, v: v, termine: t.filter(function (x) { return x.am > heute; }).slice(0, 4), ohne: ohne, alt: an ? Heute.tageZwischen(standAm, heute) : null };
+    });
+  }
+
+  // Eigenkapital: Umbuchung einmal im Quartal nach der Restzahlung der KV (ab dem 15. des ersten Monats)
+  function umbuchung(q) { return D.heute.umbuchungen.filter(function (u) { return u.q === q; })[0]; }
+  function planRest(q) {
+    if (!(nz(D.gesamt.konsum) > 0)) return null;
+    var L = lebensplan(), i = +q.slice(0, 4) * 12 + (+q.slice(6) - 1) * 3, s = 0;
+    for (var n = 0; n < 3; n++) s += L.teile(i + n).rest;
+    return s;
+  }
+  function ekLage() {
+    return merke('ek', function () {
+      var H = D.heute, heute = isoHeute(), q = Heute.quartal(heute), ab = q0(q) + '-15', bis = Heute.plusTage(Heute.plusTage(q0(q) + '-28', 7).slice(0, 7) + '-01', -1);
+      var u = umbuchung(q), o = { q: q, ab: ab, u: u, fenster: !u && heute >= ab && heute <= bis, frisch: H.konto.am >= ab };
+      if (o.fenster && o.frisch) o.moeglich = Math.max(0, nz(H.konto.wert) - nz(H.puffer));
+      if (!u && heute > bis) { o.q = Heute.quartalPlus(q, 1); o.ab = q0(o.q) + '-15'; }
+      o.plan = planRest(o.q);
+      o.haus = hausStand();
+      return o;
+    });
+  }
+  function q0(q) { return Heute.quartalVon(q).slice(0, 7); }
+  function hausStand() {
+    var k = D.eigenkapital, not = nz(k.notgroschen), kap = nz(k.kapital), ziel = 0;
+    if (nz(k.kaufpreis)) ziel = Vorsorge.eigenkapital(ekEingabe(), { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true }).ziel;
+    return { kapital: kap, not: not, ziel: ziel, fundament: not ? Math.min(1, kap / not) : 1, haus: ziel ? Math.max(0, Math.min(1, (kap - not) / ziel)) : 0 };
+  }
+
+  // Bilder, die sich füllen
+  function glasBild(a) {
+    a = Math.max(0, Math.min(1, a)); var y = 86 - 70 * a, x = 14 * (86 - y) / 80;
+    return '<svg class="bild" viewBox="0 0 120 96" role="img" aria-label="Glas zu ' + Math.round(a * 100) + ' Prozent gefüllt">' +
+      (a > 0.01 ? '<path class="wasser" d="M' + (38 - x * 0.62).toFixed(1) + ' ' + y.toFixed(1) + 'q11 -5 22 0t' + (22 + x * 1.24).toFixed(1) + ' 0L80 86H40Z"/>' : '') +
+      '<path class="kontur" d="M28 8L38 88H82L92 8"/>' + (a >= 0.995 ? '<path class="ok" d="M50 50l7 7 14-15"/>' : '') + '</svg>';
+  }
+  function hausBild(h) {
+    var s = '<svg class="bild haus" viewBox="0 0 120 96" role="img" aria-label="Fundament zu ' + Math.round(h.fundament * 100) + ' Prozent, Haus zu ' + Math.round(h.haus * 100) + ' Prozent gebaut">' +
+      '<path class="plan" d="M60 6L102 36H18Z M26 36V78H94V36"/><rect class="plan" x="18" y="80" width="84" height="10" rx="2"/>' +
+      '<rect class="fund" x="18" y="80" width="' + (84 * h.fundament).toFixed(1) + '" height="10" rx="2"/>';
+    var n = Math.round(h.haus * 15); if (h.haus > 0 && !n) n = 1;
+    for (var i = 0; i < 12 && i < n; i++) { var r = Math.floor(i / 3), c = i % 3; s += '<rect class="stein" style="--i:' + i + '" x="' + (28 + c * 21.6) + '" y="' + (68 - r * 10) + '" width="19.6" height="8.4" rx="1.6"/>'; }
+    if (n > 12) s += '<path class="dach" d="M60 9L96 35H24Z"/>';
+    return s + '</svg>';
+  }
+
+  // ---------------------------------------------------------------- To-dos fürs Quartal
+  function autoTodos(q) {
+    var H = D.heute, l = [], y = +q.slice(0, 4), n = +q.slice(6), m1 = q0(q), letzter = Heute.plusTage(Heute.plusTage(m1 + '-28', 7).slice(0, 7) + '-01', -1);
+    var add = function (k, text, faellig, extra) { if (faellig >= H.start) l.push(Object.assign({ id: 'a|' + q + '|' + k, text: text, faellig: faellig, auto: true, ab: H.erledigt['a|' + q + '|' + k] || '' }, extra || {})); };
+    // Umbuchung ins Eigenkapital
+    var u = umbuchung(q), pl = planRest(q);
+    add('umb', 'Überschuss umbuchen', m1 + '-20', { act: 'umb', s: u ? eur(u.betrag) + ' umgebucht' : pl > 0 ? 'Plan ≈ ' + eur(Math.round(pl / 100) * 100) : 'alles über dem Puffer', ab: u ? u.am : '' });
+    // Vorauszahlung: 10.3., 10.6., 10.9., 10.12. (§ 37 Abs. 1 EStG)
+    var am = y + '-' + pad(n * 3) + '-10', v = vzBetrag(y);
+    if (v.w > 0) {
+      var gebucht = D.buchungen.filter(function (b) { return gruppe(b.kat) === 'steuer' && b.betrag < 0 && jahrVon(b) === y && b.datum >= Heute.plusTage(am, -14) && b.datum <= Heute.plusTage(am, 12); }).map(function (b) { return b.datum; }).sort()[0];
+      add('vz', 'Steuer-Vorauszahlung ' + eur(v.w), am, { s: v.sicher ? 'vorher vom Tagesgeld holen' : 'geschätzt wie ' + v.wie, ab: gebucht || H.erledigt['a|' + q + '|vz'] || '' });
+    }
+    if (n === 1 && !v.sicher && v.w > 0) add('bescheid', 'Vorauszahlungen ' + y + ' eintragen', y + '-01-31', { act: 'steuer', s: 'laut Bescheid' });
+    // Honorarbescheid der KV: zwei Quartale zurück
+    var hq = Heute.quartalPlus(q, -2);
+    if (D.kvn[Heute.quartalPlus(hq, -1)] || D.kvn[hq]) add('kvn', 'KV-Bescheid ' + qName(hq) + ' eintragen', letzter, { act: 'kvn', ab: H.erledigt['a|' + q + '|kvn'] || (D.kvn[hq] && nz(D.kvn[hq].brutto) ? m1 + '-15' : '') });
+    // Übergangsregel des Versorgungswerks (§ 25 Abs. 5 der Satzung ab 2027)
+    if (q === '2027-Q1' && pvwPlanAktiv() && D.vorsorge.pvw.verlaengerung === 'ja') add('pvw', 'Antrag ans Versorgungswerk', '2027-03-31', { s: 'länger ermäßigt, § 25 Abs. 5' });
+    // Geplante Einmalzahlungen
+    (D.eigenkapital.einmal || []).forEach(function (e) {
+      if (!e.am || Heute.quartal(e.am + '-01') !== q) return;
+      add('ein-' + (e.id || e.name), e.name + ' in den Geldmarkt-ETF', Heute.plusTage(Heute.plusTage(e.am + '-28', 7).slice(0, 7) + '-01', -1), { s: '≈ ' + eur(nz(e.betrag)) });
+    });
+    return l;
+  }
+  function todosFuer(q) {
+    var cur = Heute.quartal(isoHeute());
+    var eigene = D.heute.todos.filter(function (t) { return t.q === q || (q === cur && t.q < q && !t.ab); }).map(function (t) { return Object.assign({ eigen: true, s: t.q < q ? 'noch aus ' + qName(t.q) : '' }, t); });
+    return autoTodos(q).concat(eigene).sort(function (a, b) { return (a.ab ? 1 : 0) - (b.ab ? 1 : 0) || ((a.faellig || '9') < (b.faellig || '9') ? -1 : (a.faellig || '9') > (b.faellig || '9') ? 1 : 0); });
+  }
+  function todoQuartal() {
+    var heute = isoHeute(), cur = Heute.quartal(heute), next = Heute.quartalPlus(cur, 1);
+    if (ui.todoQ === cur || ui.todoQ === next) return ui.todoQ;
+    return Heute.tageZwischen(heute, Heute.quartalBis(cur)) <= 14 && !todosFuer(cur).some(function (t) { return !t.ab; }) ? next : cur;
+  }
+  function todoZeile(t) {
+    var heute = isoHeute(), spaet = !t.ab && t.faellig && t.faellig < heute, bald = !t.ab && t.faellig && !spaet && Heute.tageZwischen(heute, t.faellig) <= 7;
+    return '<div class="todo' + (t.ab ? ' fertig' : '') + '" data-todo="' + esc(t.id) + '"><button class="todohaken" data-act="todo-ab" data-k="' + esc(t.id) + '" role="checkbox" aria-checked="' + !!t.ab + '" aria-label="' + esc(t.text) + '"><svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="11.5"/><path d="M8.5 14.5l4 4 7.5-8.5"/></svg></button>' +
+      '<button class="todotext" data-act="todo-auf" data-k="' + esc(t.id) + '"><b>' + esc(t.text) + '</b>' + (t.s && !t.ab ? '<small>' + esc(t.s) + '</small>' : '') + '</button>' +
+      (t.faellig ? '<span class="todotag' + (spaet ? ' spaet' : bald ? ' bald' : '') + '">' + (spaet ? 'seit ' : '') + tagKurz(t.faellig) + '</span>' : '') + '</div>';
+  }
+  function todoFinden(id) { var r = null; [0, 1].forEach(function (n) { todosFuer(Heute.quartalPlus(Heute.quartal(isoHeute()), n)).forEach(function (t) { if (t.id === id) r = r || t; }); }); return r; }
+  function karteTodos() {
+    var cur = Heute.quartal(isoHeute()), next = Heute.quartalPlus(cur, 1), q = todoQuartal(), l = todosFuer(q), n = l.filter(function (t) { return t.ab; }).length;
+    var h = '<div class="card breit h-todos"><div class="khead"><div class="frage">To-dos im Quartal</div><div class="seg klein">' + [cur, next].map(function (x) { return '<button data-act="todo-q" data-q="' + x + '" aria-pressed="' + (x === q) + '">' + qName(x) + '</button>'; }).join('') + '</div></div>';
+    if (l.length) h += '<div class="todobar" role="img" aria-label="' + n + ' von ' + l.length + ' erledigt">' + l.map(function (t, i) { return '<i' + (i < n ? ' class="an"' : '') + '></i>'; }).join('') + '</div>';
+    h += '<div class="todos">' + (l.length ? l.slice(0, 5).map(todoZeile).join('') : '<p class="muted small">Für ' + qName(q, true) + ' steht nichts an.</p>') + '</div>' +
+      (l.length > 5 ? '<details class="weitere" data-auf="h-todos"' + (ui.offen['h-todos'] ? ' open' : '') + '><summary>' + (l.length - 5) + ' weitere</summary><div class="todos">' + l.slice(5).map(todoZeile).join('') + '</div></details>' : '');
+    return h + '<form class="todoneu" data-form="todo"><textarea id="todo-text" rows="1" placeholder="z. B. 31.03. Antrag abschicken" aria-label="Neues To-do, gern mit Datum am Anfang"></textarea><button class="btn" type="submit" aria-label="To-do hinzufügen">+</button></form></div>';
+  }
+  function todoNeu(text) {
+    var heute = isoHeute(), q = todoQuartal(), n = 0, ziel = null;
+    String(text || '').split('\n').forEach(function (z) {
+      var t = Heute.todoLesen(z, heute); if (!t) return;
+      var tq = t.faellig ? Heute.quartal(t.faellig) : q; if (tq < Heute.quartal(heute)) tq = Heute.quartal(heute);
+      D.heute.todos.push({ id: 't' + uid(), text: t.text, faellig: t.faellig, q: tq, ab: '' }); n++; ziel = ziel || tq;
+    });
+    if (!n) { toast('Bitte zuerst einen Text eingeben'); return; }
+    var cur = Heute.quartal(heute), sichtbar = ziel === cur || ziel === Heute.quartalPlus(cur, 1);
+    if (sichtbar) ui.todoQ = ziel;
+    save(); toast(n > 1 ? n + ' To-dos hinzugefügt' : sichtbar ? 'Hinzugefügt' : 'Hinzugefügt für ' + qName(ziel, true));
+  }
+  function todoAbhaken(id, el) {
+    var t = todoFinden(id); if (!t) return;
+    if (t.act === 'umb' && !t.ab) { hBlatt('umb'); return; }
+    if (t.act === 'umb' && t.ab) { umbuchungZurueck(id.split('|')[1]); return; }
+    var an = !t.ab, datum = an ? isoHeute() : '';
+    if (t.eigen) D.heute.todos.forEach(function (x) { if (x.id === id) x.ab = datum; });
+    else if (an) D.heute.erledigt[id] = datum; else delete D.heute.erledigt[id];
+    if (!an && !t.eigen && todoAutoFest(id)) { toast('Das hat die App aus deinen Daten erkannt.'); return; }
+    if (an && navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignorieren */ } }
+    var zeile = el && el.closest('.todo'); if (zeile && an) zeile.classList.add('fertig', 'frisch');
+    var q = t.eigen ? todoQuartal() : id.split('|')[1];
+    setTimeout(function () { save(); if (an) quartalFeiern(q); }, an && !ruhig() ? 520 : 0);
+  }
+  // Automatisch erledigte To-dos (Buchung oder Bescheid vorhanden) lassen sich nicht zurücknehmen
+  function todoAutoFest(id) { var t = todoFinden(id); return !!(t && t.ab); }
+  function quartalFeiern(q) {
+    var l = todosFuer(q); hCache.key = '';
+    if (l.length < 2 || l.some(function (t) { return !t.ab; })) return;
+    if (meilenstein('quartal-' + q, qName(q, true) + ' geschafft – alle To-dos erledigt.')) konfetti();
+  }
+  function konfetti() {
+    if (ruhig()) return;
+    var b = document.createElement('div'), f = ['var(--accent)', 'var(--teil-steuer)', 'var(--haus)', 'var(--warn)']; b.className = 'konfetti'; b.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 26; i++) b.innerHTML += '<i style="left:' + (4 + i * 3.6) + '%;background:' + f[i % 4] + ';--d:' + (i * 37 % 100 / 100).toFixed(2) + 's;--x:' + (i * 53 % 80 - 40) + 'px;--r:' + (i * 97 % 540 + 180) + 'deg"></i>';
+    document.body.appendChild(b); setTimeout(function () { b.remove(); }, 3200);
+  }
+
+  // ---------------------------------------------------------------- Meilensteine
+  var EK_STUFEN = [5000, 10000, 25000, 50000, 75000, 100000, 125000, 150000, 200000];
+  function meilensteine() {
+    var h = hausStand(), l = [];
+    EK_STUFEN.forEach(function (s) { l.push({ k: 'ek-' + s, t: eur(s) + ' im Geldmarkt-ETF', an: h.kapital >= s, rest: s - h.kapital, art: 'ek' }); });
+    if (h.not) l.push({ k: 'fundament', t: 'Notreserve voll – das Fundament steht', an: h.kapital >= h.not, rest: h.not - h.kapital, art: 'not' });
+    [1, 4, 8, 12].forEach(function (n) { l.push({ k: 'umb-' + n, t: n === 1 ? 'Erste Quartals-Umbuchung' : n + ' Umbuchungen in Folge', an: umbSerie() >= n, art: 'umb' }); });
+    Object.keys(D.meilensteine).forEach(function (k) {
+      var m;
+      if ((m = /^quartal-(.+)$/.exec(k))) l.push({ k: k, t: qName(m[1], true) + ': alle To-dos erledigt', an: true, art: 'q' });
+      if ((m = /^steuer-gedeckt-(\d+)$/.exec(k))) l.push({ k: k, t: 'Steuer ' + m[1] + ' voll gedeckt', an: true, art: 'st' });
+      if ((m = /^ziel-(\d+)$/.exec(k))) l.push({ k: k, t: 'Gewinnziel ' + m[1] + ' erreicht', an: true, art: 'z' });
+    });
+    return l;
+  }
+  function umbSerie() { var q = D.heute.umbuchungen.map(function (u) { return u.q; }).sort(), n = 0, max = 0; q.forEach(function (x, i) { n = i && Heute.quartalPlus(q[i - 1], 1) === x ? n + 1 : 1; max = Math.max(max, n); }); return max; }
+  // Neu Erreichtes vermerken; bei mehreren auf einmal wird nur das größte gemeldet
+  function meilensteinePruefen() {
+    var neu = meilensteine().filter(function (m) { return m.an && !D.meilensteine[m.k]; }); if (!neu.length) return;
+    neu.forEach(function (m) { D.meilensteine[m.k] = isoHeute(); });
+    var erstes = !D.heute.msStart; D.heute.msStart = true;
+    if (erstes) { setTimeout(function () { save(true); }, 300); return; }
+    // Ein Hinweis mit „Rückgängig“ bleibt erst stehen; danach zählt nur, was dann noch gilt
+    var melden = function () {
+      if ($('.toast button')) { setTimeout(melden, 800); return; }
+      var da = neu.filter(function (m) { return D.meilensteine[m.k]; }); save(true); if (!da.length) return;
+      var m = da.filter(function (x) { return x.art === 'not'; })[0] || da.filter(function (x) { return x.art === 'ek'; }).pop() || da[0];
+      toast('Meilenstein: ' + m.t); konfetti();
+    };
+    setTimeout(melden, 700);
+  }
+  function naechsterMeilenstein() { return meilensteine().filter(function (m) { return !m.an && m.rest > 0; }).sort(function (a, b) { return a.rest - b.rest; })[0]; }
+
+  // ---------------------------------------------------------------- Seite
+  function einrichten() { var H = D.heute; return !H.konto.am || !H.tagesgeld.am || !(nz(H.puffer) > 0) || !(nz(H.steuerRate) > 0); }
+  function viewHeute() {
+    var h = installHinweis();
+    if (!D.buchungen.length) {
+      return h + '<h1>Willkommen</h1><p class="lead">Starte mit den Umsätzen deines Kontos (Excel oder CSV). Danach zeigt dir diese Seite, wo du stehst.</p>' +
+        '<div class="card"><div class="btns"><button class="btn primary" data-act="csv">Kontoumsätze importieren</button><button class="btn" data-act="neu">Buchung anlegen</button>' +
+        (hatFS ? '<button class="btn" data-act="datei-oeffnen">Vorhandene Datendatei öffnen</button>' : '<button class="btn" data-act="import-json">Datensicherung einlesen</button>') + '</div></div>';
+    }
+    if (fileHandle && dateiStatus === 'erlaubnis') h += '<div class="note warn"><b>Dateizugriff erneut erlauben.</b> <a href="#" data-act="datei-erlauben">Erlauben</a></div>';
+    var ab = offeneAbweichungen(), schlecht = ab.filter(function (a) { return !a.gut; }).length, S = steuerLage(), ref = letzteBuchung(), alt = Heute.tageZwischen(ref, isoHeute()), leer = D.buchungen.filter(function (b) { return !b.kat; }).length;
+    var spaet = todosFuer(Heute.quartal(isoHeute())).filter(function (t) { return !t.ab && t.faellig && t.faellig < isoHeute(); }).length;
+    var titel = S.an && nz(D.heute.steuerRate) && S.v.fehltAm ? 'Steuer im Blick behalten' : spaet ? (spaet === 1 ? 'Ein To-do ist überfällig' : spaet + ' To-dos sind überfällig') : schlecht ? 'Ein kurzer Blick lohnt sich' : 'Alles im Lot';
+    h += '<div class="hkopf"><h1>' + titel + '</h1><button class="hstand' + (alt > 35 ? ' alt' : '') + '" data-act="csv">Umsätze bis ' + tagKurz(ref) + ' · <u>aktualisieren</u></button></div>';
+    if (leer) h += '<button class="hzeile" data-act="ritual"><span>' + leer + (leer === 1 ? ' Buchung' : ' Buchungen') + ' noch ohne Kategorie</span><b>Zuordnen</b></button>';
+    h += '<div class="antworten heute">';
+    if (einrichten()) h += '<div class="card hero breit"><div class="frage">Einmal einrichten</div><p class="satz">Vier Zahlen, dann beantwortet die App Steuer und Eigenkapital für dich.</p><div class="btns"><button class="btn primary" data-act="h-blatt" data-k="stand">Los geht’s</button></div></div>';
+
+    // 1. Rein und raus
+    var mo = monatsReihe(), M = mo[mo.length - 1], U = ueblich();
+    if (M) {
+      var max = Math.max(M.ein, M.aus, U.ein, U.aus, 1), br = function (x) { return (Math.max(0, x) / max * 100).toFixed(1) + '%'; };
+      h += '<div class="card breit h-geld tippbar" data-act="h-blatt" data-k="monat" role="button" tabindex="0" aria-label="Einnahmen und Ausgaben im Detail"><div class="khead"><div class="frage">' + monatName(M.monat) + '</div><span class="rest ' + (M.rest < 0 ? 'neg' : '') + '">' + (M.rest < 0 ? '−' : '+') + eur(Math.abs(M.rest)) + '</span></div>' +
+        '<div class="gz"><span>Rein</span><div class="gb"><i class="ein" style="width:' + br(M.ein) + '"></i><em style="left:' + br(U.ein) + '"></em></div><b>' + eur(M.ein) + '</b></div>' +
+        '<div class="gz"><span>Raus</span><div class="gb"><i class="praxis" style="width:' + br(M.praxis) + '"></i><i class="steuer" style="width:' + br(M.steuer) + '"></i><i class="vorsorge" style="width:' + br(M.vorsorge) + '"></i><em style="left:' + br(U.aus) + '"></em></div><b>' + eur(M.aus) + '</b></div>' +
+        '<div class="gleg"><span class="praxis">Praxis</span><span class="steuer">Steuer</span><span class="vorsorge">Vorsorge</span><span class="strich">üblich</span></div></div>';
+    }
+
+    // 2. Abweichungen
+    h += '<div class="card breit h-abw' + (ab.length ? '' : ' still') + '">';
+    if (!ab.length) h += '<p class="ruhe"><span class="haken">✓</span> Nichts Ungewöhnliches seit ' + (M ? '1. ' + MONATE[+M.monat.slice(5, 7) - 1] : 'dem Import') + '</p>';
+    else h += '<div class="frage">' + (ab.length === 1 ? 'Das ist anders als sonst' : ab.length + ' Dinge sind anders als sonst') + '</div>' + ab.slice(0, 2).map(abwZeile).join('') + (ab.length > 2 ? '<button class="mehrlink" data-act="h-blatt" data-k="abw">' + (ab.length - 2) + (ab.length === 3 ? ' weitere' : ' weitere') + ' ansehen</button>' : '');
+    h += '</div>';
+
+    // 3. Steuer
+    var N = S.v.naechster, fuell = N ? N.vorhanden : 0, tj = Math.max(0, S.v.jetzt), nt = S.termine[0];
+    h += '<div class="card halb h-steuer tippbar" data-act="h-blatt" data-k="steuer" role="button" tabindex="0" aria-label="Steuerrücklage im Detail"><div class="frage">Steuer</div>' + glasBild(S.an && nt ? tj / nt.betrag : 0);
+    if (!S.an) h += '<div class="kwert">Stand fehlt</div><div class="kzeile">Tagesgeld eintippen</div>';
+    else if (!nt) h += '<div class="kwert">' + eur(tj) + '</div><div class="kzeile">keine Vorauszahlung eingetragen</div>';
+    else h += '<div class="kwert">' + (!nz(D.heute.steuerRate) ? eur(tj) : S.v.reicht ? '<span class="haken">✓</span> reicht' : '+' + eur(Math.ceil(S.v.fehltMonat / 10) * 10)) + '</div><div class="kzeile">' + (S.v.reicht || !nz(D.heute.steuerRate) ? eur(tj) + ' von ' + eur(nt.betrag) + '<br>für den ' + tagKurz(nt.am) : S.v.fehltAm ? 'im Monat fehlen' : 'im Monat wären<br>auf der sicheren Seite') + '</div>';
+    void fuell; h += '</div>';
+
+    // 4. Eigenkapital
+    var E = ekLage();
+    h += '<div class="card halb h-ek tippbar" data-act="h-blatt" data-k="ek" role="button" tabindex="0" aria-label="Eigenkapital im Quartal im Detail"><div class="frage">Eigenkapital</div>' + hausBild(E.haus);
+    if (E.u) h += '<div class="kwert"><span class="haken">✓</span> ' + eur(E.u.betrag) + '</div><div class="kzeile">umgebucht in ' + qName(E.q) + '</div>';
+    else if (E.moeglich !== undefined) h += '<div class="kwert">' + eur(E.moeglich) + '</div><div class="kzeile">kannst du jetzt umbuchen</div>';
+    else if (E.fenster) h += '<div class="kwert">Jetzt prüfen</div><div class="kzeile">Kontostand eintippen</div>';
+    else if (E.plan === null) h += '<div class="kwert">ab ' + tagKurz(E.ab) + '</div><div class="kzeile">nächste Umbuchung</div>';
+    else h += '<div class="kwert">≈ ' + eur(Math.round(E.plan / 100) * 100) + '</div><div class="kzeile">Plan für ' + qName(E.q) + '<br>ab ' + tagKurz(E.ab) + ' umbuchen</div>';
+    h += '</div>';
+
+    // 5. To-dos, darunter Rückblick und Meilensteine
+    h += karteTodos();
+    var rq = rueckblickQuartal(), ms = meilensteine(), na = naechsterMeilenstein();
+    if (rq) h += '<button class="card halb h-klein" data-act="story" data-q="' + rq + '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M3.5 6v12M20.5 6v12"/></svg><span><b>Rückblick ' + qName(rq) + '</b><small>fünf Karten</small></span></button>';
+    h += '<button class="card ' + (rq ? 'halb' : 'breit') + ' h-klein" data-act="h-blatt" data-k="meilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>' + ms.filter(function (m) { return m.an; }).length + ' Meilensteine</b><small>' + (na ? 'noch ' + eur(na.rest) + ' bis zum nächsten' : 'alle ansehen') + '</small></span></button>';
+    h += '</div>';
+    meilensteinePruefen();
+    return h;
+  }
+
+  // ---------------------------------------------------------------- Blätter der Seite „Heute“
+  var BLATT_TITEL = { steuer: 'Steuerrücklage', kurs: 'Kurs', 'h-monat': 'Rein und raus', 'h-abw': 'Anders als sonst', 'h-steuer': 'Lege ich genug zurück?', 'h-ek': 'Eigenkapital', 'h-stand': 'Kontostände', 'h-umb': 'Überschuss umbuchen', 'h-meilen': 'Meilensteine' };
+  function hBlatt(k) { if (k === 'monat') ui.hMonat = null; karteBlatt('h-' + k); }
+  function standFeld(pfad, o, label, hilfe) { return '<label class="fz"><span>' + label + '<small>' + (o.am ? 'Stand ' + tagKurz(o.am) : hilfe) + '</small></span><input type="number" step="any" inputmode="decimal" data-bind="' + pfad + '" value="' + (o.am ? o.wert : '') + '" placeholder="€"></label>'; }
+  function standFelder() {
+    var H = D.heute;
+    return '<div class="fzgruppe">' + standFeld('heute.konto.wert', H.konto, 'Geschäftskonto', 'heutiger Stand') + standFeld('heute.tagesgeld.wert', H.tagesgeld, 'Steuer-Tagesgeld', 'heutiger Stand, auch 0') + '</div>';
+  }
+  function festeFelder() {
+    var H = D.heute;
+    return '<div class="fzgruppe">' + feldZeile('heute.puffer', nz(H.puffer) || '', 'Puffer auf dem Geschäftskonto', 'bleibt nach der Umbuchung liegen') + feldZeile('heute.steuerRate', nz(H.steuerRate) || '', 'Steuer-Rücklage im Monat', 'dein Dauerauftrag aufs Tagesgeld') + '</div>';
+  }
+  function blattStand() {
+    var H = D.heute, neu = einrichten();
+    return (neu ? '<p class="satz">Die ersten beiden tippst du etwa einmal im Monat neu ein, die anderen nur, wenn sich etwas ändert.</p>' : '') + standFelder() +
+      (H.konto.am && H.tagesgeld.am && (H.konto.am < isoHeute() || H.tagesgeld.am < isoHeute()) ? '<div class="btns"><button class="btn" data-act="stand-gleich">Beide unverändert</button></div>' : '') + festeFelder() +
+      '<div class="btns"><button class="btn primary" data-act="dlg-zu">Fertig</button></div>';
+  }
+  function blattMonat() {
+    var l = monatsReihe(), i = ui.hMonat === null || ui.hMonat === undefined ? l.length - 1 : Math.max(0, Math.min(l.length - 1, ui.hMonat)), M = l[i]; if (!M) return '';
+    var U = ueblich(), zeig = l.slice(-12), off = l.length - zeig.length, max = Math.max.apply(null, zeig.map(function (x) { return Math.max(x.ein, x.aus); }).concat([1]));
+    var h = '<div class="mstreif">' + zeig.map(function (x, n) { return '<button data-act="h-monat" data-i="' + (off + n) + '" aria-pressed="' + (off + n === i) + '" aria-label="' + monatName(x.monat, true) + ': ' + eur(x.ein) + ' rein, ' + eur(x.aus) + ' raus"><span><i class="ein" style="height:' + (x.ein / max * 100).toFixed(1) + '%"></i><i class="aus" style="height:' + (x.aus / max * 100).toFixed(1) + '%"></i></span>' + MONATE[+x.monat.slice(5, 7) - 1] + '</button>'; }).join('') + '</div>';
+    h += '<h3 class="mtitel">' + monatName(M.monat, true) + '</h3>';
+    var z = function (n, w, u, cls) { return '<div class="zrow ' + (cls || '') + '"><span>' + n + '</span><b>' + eur(w) + '</b><b>' + eur(u) + '</b></div>'; };
+    h += '<div class="zliste drei"><div class="zrow kopfz"><span></span><b>Monat</b><b>üblich</b></div>' + z('Rein', M.ein, U.ein, 'sum') + z('Praxis', M.praxis, U.praxis) + z('Steuer', M.steuer, U.steuer) + z('Vorsorge', M.vorsorge, U.vorsorge) + z('Bleibt', M.rest, U.rest, 'sum') + '</div>';
+    var top = Object.keys(M.kats).sort(function (a, b) { return M.kats[b] - M.kats[a]; }).slice(0, 5);
+    if (top.length) h += '<h3>Größte Ausgaben</h3><div class="zliste">' + top.map(function (k) { return '<div class="zrow"><span>' + esc(katName(k)) + '</span><b>' + eur(M.kats[k]) + '</b></div>'; }).join('') + '</div>';
+    return h + '<p class="muted small">„Üblich“ ist der Durchschnitt aus ' + U.n + ' Monaten. Gehalt an dich und Umbuchungen zählen nicht als Ausgabe. Die KV zahlt mal am Monatsende, mal am Monatsanfang – einzelne Monate schwanken deshalb.</p>' +
+      '<div class="btns"><button class="btn" data-act="h-buchungen" data-m="' + M.monat + '">Buchungen ansehen</button></div>';
+  }
+  function blattAbw() {
+    var o = offeneAbweichungen(), g = abweichungen().filter(function (a) { return D.heute.gesehen[a.key]; });
+    return (o.length ? o.map(abwZeile).join('') : '<p class="satz"><span class="haken">✓</span> Alles geprüft.</p>') +
+      (g.length ? '<h3>Schon geprüft</h3>' + g.map(function (a) { var x = abwText(a); return '<div class="abw weg"><div class="abwtext"><b>' + x.t + '</b><small>' + x.s + '</small></div><button class="btn small" data-act="abw-zurueck" data-k="' + esc(a.key) + '">Zurück</button></div>'; }).join('') : '') +
+      '<p class="muted small">Gemeldet wird ab ' + Math.round((nz(D.heute.schwelleP) || 0.25) * 100) + ' % und ' + eur(nz(D.heute.schwelleE) || 50) + ' Unterschied, neue Empfänger ab ' + eur(nz(D.heute.gross) || 200) + '. Ändern unter Einstellungen → Heute-Seite.</p>';
+  }
+  function blattSteuer() {
+    var S = steuerLage(), H = D.heute, v = S.v, y = +isoHeute().slice(0, 4), h = '';
+    if (S.an && nz(H.steuerRate)) h += '<p class="satz gr">' + (v.reicht ? '<span class="haken">✓</span> <b>Ja, es reicht.</b> In zwölf Monaten bleiben etwa ' + eur(v.ende) + ' übrig.' : v.fehltAm ? '<b>Noch nicht ganz.</b> Am ' + tagKurz(v.fehltAm) + ' wird es eng. Mit ' + eur(Math.ceil(v.fehltMonat / 10) * 10) + ' mehr im Monat reicht es.' : '<b>Für alle Vorauszahlungen reicht es.</b> Für die Nachzahlung wären ' + eur(Math.ceil(v.fehltMonat / 10) * 10) + ' mehr im Monat nötig.') + '</p>';
+    var z = [['Heute auf dem Tagesgeld' + (S.alt > 0 ? ' (fortgeschrieben)' : ''), eur(v.jetzt)], ['+ ' + v.raten + ' × ' + eur(nz(H.steuerRate)), eur(v.eingezahlt)]];
+    var gl = S.termine.length > 1 && S.termine.every(function (t) { return t.betrag === S.termine[0].betrag; });
+    if (gl) z.push(['− ' + S.termine.length + ' Vorauszahlungen zu ' + eur(S.termine[0].betrag) + (S.termine.every(function (t) { return t.sicher; }) ? '' : ' (geschätzt)'), eur(-S.termine[0].betrag * S.termine.length)]);
+    else S.termine.forEach(function (t) { z.push(['− Vorauszahlung ' + tagKurz(t.am) + (t.sicher ? '' : ' (geschätzt)'), eur(-t.betrag)]); });
+    S.ohne.forEach(function (t) { z.push(['− ' + t.name + (t.y ? ' (geschätzt)' : ''), eur(-t.betrag)]); });
+    z.push(['Bleibt in zwölf Monaten', eur(v.ende), 'sum']);
+    h += zliste(z) + standFeldNurSteuer();
+    var vj = vzBetrag(y).sicher && +isoHeute().slice(5, 7) >= 11 ? y + 1 : y, p = 'steuer.' + vj + '.vz', vz = st(vj).vz;
+    h += '<details class="mehr innen" data-auf="h-vz"' + (ui.offen['h-vz'] || (!vzBetrag(vj).sicher && ui.offen['h-vz'] === undefined) ? ' open' : '') + '><summary><span>Vorauszahlungen ' + vj + '<small>Jahressummen aus dem Bescheid</small></span></summary><div class="mehrinhalt"><div class="fzgruppe">' + feldZeile(p + '.est', nz(vz.est) || '', 'Einkommensteuer im Jahr') + feldZeile(p + '.soli', nz(vz.soli) || '', 'Solidaritätszuschlag im Jahr') + feldZeile(p + '.kist', nz(vz.kist) || '', 'Kirchensteuer im Jahr') + '</div></div></details>';
+    h += '<details class="mehr innen" data-auf="h-nz"' + (ui.offen['h-nz'] ? ' open' : '') + '><summary><span>Nachzahlung selbst eintragen<small>' + (H.nachzahlung !== '' && H.nachzahlung !== null ? eur(nz(H.nachzahlung)) : 'die App schätzt aus deinen Buchungen') + '</small></span></summary><div class="mehrinhalt"><label class="fz"><span>Erwartete Nachzahlung<small>leer = Schätzung der App</small></span><input type="number" step="any" inputmode="decimal" data-bindleer="heute.nachzahlung" value="' + (H.nachzahlung === '' || H.nachzahlung === null ? '' : nz(H.nachzahlung)) + '" placeholder="Schätzung"></label></div></details>';
+    if (S.ohne.some(function (t) { return t.y; }) && Heute.tageZwischen(letzteBuchung(), isoHeute()) > 14) h += '<p class="muted small">Die Nachzahlung ist aus Umsätzen bis ' + tagKurz(letzteBuchung()) + ' hochgerechnet. Nach dem nächsten Import wird sie genauer.</p>';
+    return h + '<div class="btns"><button class="btn" data-tab="steuer">Zur Steuerrechnung</button></div>';
+  }
+  function standFeldNurSteuer() { var H = D.heute; return '<div class="fzgruppe" style="margin-top:12px">' + standFeld('heute.tagesgeld.wert', H.tagesgeld, 'Steuer-Tagesgeld', 'heutiger Stand, auch 0') + feldZeile('heute.steuerRate', nz(H.steuerRate) || '', 'Rücklage im Monat', 'Dauerauftrag, gerechnet zum 7.') + '</div>'; }
+  function blattEk() {
+    var E = ekLage(), h = E.haus, H = D.heute, s = '<div class="grossbild">' + hausBild(h) + '</div>';
+    if (h.not) s += '<p class="satz"><b>Fundament:</b> ' + eur(Math.min(h.kapital, h.not)) + ' von ' + eur(h.not) + ' Notreserve</p>';
+    if (h.ziel) s += '<p class="satz"><b>Haus:</b> ' + eur(Math.max(0, h.kapital - h.not)) + ' von ' + eur(h.ziel) + ' Eigenkapital <span class="muted">(in heutigem Geld)</span></p>';
+    if (E.u) s += '<p class="satz"><span class="haken">✓</span> Für ' + qName(E.q) + ' hast du ' + eur(E.u.betrag) + ' umgebucht.</p>';
+    else if (E.fenster) {
+      s += '<h3>Jetzt umbuchen</h3>' + '<div class="fzgruppe">' + standFeld('heute.konto.wert', H.konto, 'Geschäftskonto', 'Stand nach der Restzahlung') + feldZeile('heute.puffer', nz(H.puffer) || '', 'Puffer') + '</div>';
+      if (E.moeglich !== undefined) s += '<p class="satz gr">Umbuchen kannst du <b>' + eur(E.moeglich) + '</b>.</p>';
+      s += '<div class="btns"><button class="btn primary" data-act="h-blatt" data-k="umb">Umbuchung eintragen</button></div>';
+    } else s += '<h3>Nächste Umbuchung</h3><p class="satz">Ab ' + tagKurz(E.ab) + ', sobald die Restzahlung der KV da ist: alles über ' + (nz(H.puffer) ? eur(nz(H.puffer)) : 'deinem Puffer') + '.' + (E.plan !== null ? ' Laut Plan sind es etwa <b>' + eur(Math.round(E.plan / 100) * 100) + '</b> im Quartal; was wirklich geht, zeigt dann dein Kontostand.' : '') + '</p>';
+    s += '<h3>Geldmarkt-ETF</h3><div class="fzgruppe">' + feldZeile('eigenkapital.kapital', D.eigenkapital.kapital, 'Heutiger Wert', 'wächst automatisch mit jeder Umbuchung') + '</div>';
+    if (H.umbuchungen.length) s += '<div class="zliste">' + H.umbuchungen.slice().sort(function (a, b) { return a.q < b.q ? 1 : -1; }).slice(0, 8).map(function (u) { return '<div class="zrow"><span>' + qName(u.q, true) + '</span><b>+' + eur(u.betrag) + '</b></div>'; }).join('') + '</div>';
+    return s + '<div class="btns"><button class="btn" data-tab="eigenkapital">Zum Eigenkapital-Plan</button></div>';
+  }
+  function umbQuartal() { var q = Heute.quartal(isoHeute()); return umbuchung(q) ? Heute.quartalPlus(q, 1) : ui.todoQ && ui.todoQ > q ? ui.todoQ : q; }
+  function blattUmb() {
+    var E = ekLage(), q = umbQuartal();
+    return '<p class="satz">Wie viel hast du für ' + qName(q, true) + ' in den Geldmarkt-ETF umgebucht?</p><label class="f"><span>Betrag</span><input type="number" id="umb-betrag" class="grossfeld" step="any" inputmode="decimal" value="' + (E.moeglich ? Math.floor(E.moeglich) : '') + '" placeholder="€"></label>' +
+      '<div class="btns"><button class="btn primary" data-act="umb-ok">Eintragen</button><button class="btn" data-act="dlg-zu">Abbrechen</button></div>';
+  }
+  function umbuchungEintragen() {
+    var b = nz($('#umb-betrag').value), q = umbQuartal(); if (!(b > 0)) { toast('Bitte einen Betrag eingeben'); return; }
+    D.heute.umbuchungen.push({ q: q, betrag: b, am: isoHeute() }); D.eigenkapital.kapital = Math.round((nz(D.eigenkapital.kapital) + b) * 100) / 100;
+    if (D.heute.konto.am) D.heute.konto.wert = Math.round((nz(D.heute.konto.wert) - b) * 100) / 100;
+    $('#dlg').close(); if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignorieren */ } }
+    save(); konfetti(); toast(eur(b) + ' mehr für dein Eigenkapital', 'Rückgängig', function () { umbuchungZurueck(q); });
+    setTimeout(function () { quartalFeiern(q); }, 1200);
+  }
+  function umbuchungZurueck(q) {
+    var u = umbuchung(q); if (!u) return;
+    D.heute.umbuchungen = D.heute.umbuchungen.filter(function (x) { return x !== u; }); D.eigenkapital.kapital = Math.round((nz(D.eigenkapital.kapital) - u.betrag) * 100) / 100;
+    if (D.heute.konto.am) D.heute.konto.wert = Math.round((nz(D.heute.konto.wert) + u.betrag) * 100) / 100;
+    meilensteine().forEach(function (m) { if (!m.an) delete D.meilensteine[m.k]; });
+    save(); toast('Umbuchung ' + qName(q, true) + ' zurückgenommen');
+  }
+  function blattMeilen() {
+    var l = meilensteine(), an = l.filter(function (m) { return m.an; }), offen = l.filter(function (m) { return !m.an; });
+    var next = {}; offen = offen.filter(function (m) { if (next[m.art]) return false; next[m.art] = 1; return true; });
+    var z = function (m) { return '<div class="ms' + (m.an ? ' an' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>' + esc(m.t) + '</b>' + (m.an ? (D.meilensteine[m.k] ? '<small>' + datumDE(D.meilensteine[m.k]) + '</small>' : '') : m.rest > 0 ? '<small>noch ' + eur(m.rest) + '</small>' : '') + '</span></div>'; };
+    return (offen.length ? '<h3 class="mtitel">Als Nächstes</h3>' + offen.map(z).join('') : '') + (an.length ? '<h3>Erreicht</h3>' + an.slice().reverse().map(z).join('') : '');
+  }
+  function todoBlatt(id) {
+    var t = todoFinden(id); if (!t) return;
+    if (t.act === 'umb') { if (t.ab) hBlatt('ek'); else hBlatt('umb'); return; }
+    if (t.act === 'steuer') { ui.offen['h-vz'] = true; hBlatt('steuer'); return; }
+    if (t.act === 'kvn') { zuSeite('kvn'); return; }
+    if (!t.eigen) { if (/\|vz$/.test(id)) hBlatt('steuer'); return; }
+    var dlg = $('#dlg'); dlg.className = 'blatt'; dlg.onclose = null; delete dlg.dataset.blatt;
+    var p = 'heute.todos.' + D.heute.todos.map(function (x) { return x.id; }).indexOf(id);
+    dlg.innerHTML = '<div class="blattgriff"></div><div class="dhead"><h2>To-do</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody"><label class="f"><span>Text</span><input type="text" data-bindtext="' + p + '.text" value="' + esc(t.text) + '"></label>' +
+      '<label class="f"><span>Fällig am</span><input type="date" data-todotag="' + esc(id) + '" value="' + esc(t.faellig || '') + '"></label><div class="btns"><button class="btn primary" data-act="dlg-zu">Fertig</button><button class="btn danger" data-act="todo-weg" data-k="' + esc(id) + '">Löschen</button></div></div>';
+    dlg.showModal();
+  }
+
+  // ---------------------------------------------------------------- Quartalsrückblick als Karten zum Weitertippen
+  function rueckblickQuartal() {
+    var l = monatsReihe(); if (!l.length) return null;
+    var q = Heute.quartal(l[l.length - 1].monat + '-01'), teil = l.filter(function (x) { return Heute.quartal(x.monat + '-01') === q; });
+    if (teil.length < 3) q = Heute.quartalPlus(q, -1);
+    return l.filter(function (x) { return Heute.quartal(x.monat + '-01') === q; }).length === 3 ? q : null;
+  }
+  function quartalSumme(q) {
+    var l = monatsReihe().filter(function (x) { return Heute.quartal(x.monat + '-01') === q; }); if (l.length < 3) return null;
+    var o = { l: l, kats: {} }; ['ein', 'aus', 'praxis', 'steuer', 'vorsorge', 'rest'].forEach(function (f) { o[f] = l.reduce(function (s, x) { return s + x[f]; }, 0); });
+    l.forEach(function (x) { Object.keys(x.kats).forEach(function (k) { o.kats[k] = (o.kats[k] || 0) + x.kats[k]; }); });
+    return o;
+  }
+  function storyKarten(q) {
+    var S = quartalSumme(q), V = quartalSumme(Heute.quartalPlus(q, -1)), hon = honorar(), k = [], best = S.l.slice().sort(function (a, b) { return b.ein - a.ein; })[0], max = Math.max.apply(null, S.l.map(function (x) { return x.ein; }).concat([1]));
+    var d = V && V.ein > 0 ? Math.round((S.ein / V.ein - 1) * 100) : null;
+    k.push('<p class="sfrage">Das kam herein</p><p class="sgross">' + eur(S.ein) + '</p><div class="ssaeulen">' + S.l.map(function (x) { return '<div><i style="height:' + Math.max(4, x.ein / max * 100).toFixed(0) + '%"' + (x === best ? ' class="top"' : '') + '></i><span>' + MONATE[+x.monat.slice(5, 7) - 1] + '</span></div>'; }).join('') + '</div><p>' + (d === null ? 'Stärkster Monat: ' + monatName(best.monat) + '.' : (d >= 0 ? d + ' % mehr' : -d + ' % weniger') + ' als im Quartal davor.') + '</p>');
+    var top = Object.keys(S.kats).sort(function (a, b) { return S.kats[b] - S.kats[a]; }).slice(0, 3), t = [['Praxis', S.praxis, 'praxis'], ['Steuer', S.steuer, 'steuer'], ['Vorsorge', S.vorsorge, 'vorsorge']];
+    k.push('<p class="sfrage">Das ging hinaus</p><p class="sgross">' + eur(S.aus) + '</p><div class="sbalken">' + t.map(function (x) { return '<div><span>' + x[0] + '</span><div><i class="' + x[2] + '" style="width:' + (Math.max(0, x[1]) / Math.max(1, S.aus) * 100).toFixed(1) + '%"></i></div><b>' + eur(x[1]) + '</b></div>'; }).join('') + '</div><p>Größte Posten: ' + top.map(function (x) { return esc(katName(x)); }).join(', ') + '.' + (hon ? ' Das entspricht dem Honorar von etwa <b>' + Math.round(S.aus / hon) + ' Sitzungen</b>.' : '') + '</p>');
+    k.push('<p class="sfrage">Das blieb übrig</p><p class="sgross">' + (S.rest < 0 ? '−' : '') + eur(Math.abs(S.rest)) + '</p><p>nach Praxis, Steuer und Vorsorge – für dein Leben und deine Pläne.</p>');
+    var u = umbuchung(q), h = hausStand();
+    k.push('<p class="sfrage">Dein Haus</p><div class="grossbild">' + hausBild(h) + '</div><p class="sgross klein">' + (u ? '+' + eur(u.betrag) : eur(h.kapital)) + '</p><p>' + (u ? 'umgebucht in ' + qName(q) + '. Im Geldmarkt-ETF liegen jetzt ' + eur(h.kapital) + '.' : 'liegen heute im Geldmarkt-ETF.') + (h.not && h.kapital < h.not ? ' Bis das Fundament steht, fehlen noch ' + eur(h.not - h.kapital) + '.' : '') + '</p>');
+    var heute = isoHeute(), nq = Heute.quartal(heute), kommend = todosFuer(nq).concat(todosFuer(Heute.quartalPlus(nq, 1))).filter(function (x) { return !x.ab; }).slice(0, 3), al = todosFuer(q), n = al.filter(function (x) { return x.ab; }).length;
+    k.push('<p class="sfrage">Und jetzt?</p>' + (al.length ? '<p class="sgross klein">' + n + ' von ' + al.length + ' To-dos erledigt</p>' : '') + (kommend.length ? '<p>Als Nächstes:</p><ul class="sliste">' + kommend.map(function (x) { return '<li>' + (x.faellig ? '<b>' + tagKurz(x.faellig) + '</b> ' : '') + esc(x.text) + '</li>'; }).join('') + '</ul>' : '<p>Nichts offen. Genieß es.</p>'));
+    return k;
+  }
+  var story = null;
+  function storyStart(q) {
+    if (!quartalSumme(q)) return;
+    story = { q: q, i: 0, k: storyKarten(q) };
+    var dlg = $('#dlg'); dlg.className = 'story'; delete dlg.dataset.blatt; dlg.onclose = function () { story = null; };
+    storyZeigen(); if (!dlg.open) dlg.showModal();
+    var x0 = null; dlg.ontouchstart = function (e) { x0 = e.touches[0].clientX; };
+    dlg.ontouchend = function (e) { if (x0 === null || !story) return; var dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) storyWeiter(dx < 0 ? 1 : -1); };
+  }
+  function storyZeigen() {
+    var n = story.k.length, i = story.i;
+    $('#dlg').innerHTML = '<div class="skopf"><div class="sbar" role="img" aria-label="Karte ' + (i + 1) + ' von ' + n + '">' + story.k.map(function (x, j) { return '<i' + (j <= i ? ' class="an"' : '') + '></i>'; }).join('') + '</div><div class="szeile"><span>Rückblick ' + qName(story.q, true) + '</span><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div></div>' +
+      '<div class="skarte s' + i + '" aria-live="polite">' + story.k[i] + '</div><div class="sfuss">' + (i ? '<button class="btn" data-act="story-z">Zurück</button>' : '<span></span>') + '<button class="btn primary" data-act="' + (i < n - 1 ? 'story-w' : 'dlg-zu') + '">' + (i < n - 1 ? 'Weiter' : 'Fertig') + '</button></div>';
+  }
+  function storyWeiter(d) { var i = story.i + d; if (i < 0) return; if (i >= story.k.length) { $('#dlg').close(); return; } story.i = i; storyZeigen(); }
+
+  // ---------------------------------------------------------------- Ansicht: Planen
+  var PLAN_GRUPPEN = [['Dieses Jahr', ['uebersicht', 'steuer', 'kvn']], ['Zukunft', ['gesamt', 'eigenkapital', 'alter', 'planung']]];
+  function planText(id) {
+    var A = auswertung(ui.jahr), v = D.vorsorge, k = D.eigenkapital;
+    if (id === 'uebersicht') return 'Gewinn ≈ ' + eur(A.P.gewinn) + ' · Fixkosten, Kennzahlen';
+    if (id === 'steuer') return A.Y + ' voraussichtlich ' + eur(A.R.gesamt);
+    if (id === 'kvn') { var s = Object.keys(D.kvn).sort().filter(function (x) { return nz(D.kvn[x].brutto); }).pop(); return s ? 'zuletzt ' + qName(s, true) + ': ' + eur(D.kvn[s].brutto) : 'Honorarbescheide eintragen'; }
+    if (id === 'gesamt') { var r = nz(D.gesamt.konsum) ? planRest(Heute.quartalPlus(Heute.quartal(isoHeute()), 1)) : null; return r === null ? 'Wohin fließt dein Geld?' : eur(r / 3) + ' im Monat bleiben zum Sparen'; }
+    if (id === 'eigenkapital') return nz(k.kaufpreis) ? 'Kauf ' + k.kaufjahr + ' · ' + Math.round(Vorsorge.eigenkapital(ekEingabe(), { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true }).anteil * 100) + ' % des Ziels' : 'Ziel für die Immobilie festlegen';
+    if (id === 'alter') { if (!v.geburt) return 'Rente aus allen Quellen'; var a = Math.min(70, Math.max(62, +v.alter || 67)); return '≈ ' + eur(Vorsorge.rechne(vorsorgeEingabe(), a).voll.netto) + ' im Monat mit ' + a; }
+    return 'Kommende Jahre durchspielen';
+  }
+  function planZeile(id) { return '<button class="planzeile" data-tab="' + id + '"><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON[id] + '</svg></i><span><b>' + BEREICH_NAME[id] + '</b><small>' + merke('plan-' + id + ui.jahr, function () { return planText(id); }) + '</small></span></button>'; }
+  function viewPlanen() {
+    var s = navOrdnung(), vis = sichtbareBereiche(), h = '<div class="hkopf"><h1>Planen</h1></div>';
+    PLAN_GRUPPEN.forEach(function (g) {
+      var l = vis.filter(function (id) { return g[1].indexOf(id) >= 0; }); if (!l.length) return;
+      h += '<div class="card planliste"><div class="frage">' + g[0] + '</div>' + l.map(planZeile).join('') + '</div>';
+    });
+    if (s.aus.length) h += '<details class="mehr card"><summary><span>Ausgeblendet</span></summary><div class="mehrinhalt planliste">' + s.aus.map(planZeile).join('') + '</div></details>';
+    return h + '<div class="anpassenlink"><button class="btn small" data-act="anpassen" data-was="nav">Bereiche ordnen</button></div>';
   }
 
   // ---------------------------------------------------------------- Ansicht: Buchungen
@@ -1531,8 +2027,8 @@
   function viewBuchungen() {
     var f = ui.filter, liste = buchungenGefiltert();
     var summe = liste.reduce(function (s, b) { return s + b.betrag; }, 0);
-    var h = '<h1>Buchungen ' + ui.jahr + '</h1><p class="lead">Kategorie direkt in der Liste ändern; Klick auf eine Buchung öffnet alle Felder.</p>';
-    h += '<div class="btns" style="margin:0 0 14px"><button class="btn primary" data-act="neu">Buchung anlegen</button><button class="btn" data-act="csv">Excel/CSV importieren</button><button class="btn" data-act="regeln-anwenden">Regeln auf leere anwenden</button>' + (function () { var n = D.buchungen.filter(function (b) { return !b.kat; }).length; return n ? '<button class="btn" data-act="ritual">Zuordnen (' + n + ')</button>' : ''; })() + '</div>';
+    var h = '<h1>Buchungen ' + ui.jahr + '</h1>';
+    h += '<div class="btns" style="margin:0 0 14px"><button class="btn primary" data-act="csv">Umsätze importieren</button><button class="btn" data-act="neu">Neue Buchung</button>' + (function () { var n = D.buchungen.filter(function (b) { return !b.kat; }).length; return n ? '<button class="btn" data-act="ritual">Zuordnen (' + n + ')</button><button class="btn" data-act="regeln-anwenden">Regeln anwenden</button>' : ''; })() + '</div>';
     h += '<div class="filters">' +
       '<select id="f-monat" data-filter="monat"><option value="">Alle Monate</option>' + MONATE.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (+f.monat === i + 1 ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>' +
       '<select id="f-kat" data-filter="kat"><option value="">Alle Kategorien</option><option value="_leer"' + (f.kat === '_leer' ? ' selected' : '') + '>Ohne Kategorie</option>' +
@@ -1543,7 +2039,7 @@
     var aw = ui.auswahl;
     if (!aw) {
       h += '<div class="listkopf"><p class="muted small">' + liste.length + ' Buchungen · Summe ' + eur(summe, 2) + '</p>' +
-        (liste.length ? '<div class="btns"><button class="btn small" data-act="auswahl-an">Auswählen</button><button class="btn small danger" data-act="loeschen-angezeigt">Angezeigte löschen (' + liste.length + ')</button></div>' : '') + '</div>';
+        (liste.length ? '<div class="btns"><button class="btn small" data-act="auswahl-an">Auswählen</button></div>' : '') + '</div>';
     } else {
       var gew = liste.filter(function (b) { return aw[b.id]; }), gs = gew.reduce(function (s, b) { return s + b.betrag; }, 0);
       h += '<div class="auswahlleiste"><div><b>' + gew.length + ' ausgewählt</b>' + (gew.length ? ' · Summe ' + eur(gs, 2) : '') + '</div><div class="btns">' +
@@ -1936,7 +2432,8 @@
       '<div><small>Bezahlt</small><b>' + eur(bezahlt + lohnAbzug) + '</b></div>' +
       '<div><small>Noch fällig (Bescheid)</small><b>' + eur(vzOffen) + '</b></div>' +
       '<div><small>' + (R.offenGesamt >= 0 ? 'Nachzahlung' : 'Erstattung') + '</small><b class="' + (R.offenGesamt < 0 ? 'pos' : '') + '">' + eur(Math.abs(R.offenGesamt)) + '</b></div></div>' +
-      (A.nochZuZahlen > 0 && !A.vergangen ? '<p class="satz">Leg bis Jahresende <b>' + eur(A.ruecklageMonat) + ' pro Monat</b> zurück.</p>' : '') +
+      (A.nochZuZahlen > 0 && !A.vergangen ? (A.luecke < 1 ? '<p class="satz"><span class="haken">✓</span> Deine Rücklage von ' + eur(nz(D.ruecklage.betrag)) + ' deckt, was noch offen ist.</p>'
+        : '<p class="satz">Nach Abzug deiner Rücklage fehlen noch <b>' + eur(A.luecke) + '</b>' + (A.monateRest > 1 ? ', das sind ' + eur(A.ruecklageMonat) + ' im Monat bis Jahresende' : '') + '.</p>') : '') +
       (R.avUeberHB > 0 ? '<div class="note bad"><b>Höchstbetrag Altersvorsorge überschritten:</b> ' + eur(R.avUeberHB) + ' über ' + eur(R.hbAV) + '.</div>' : '') + '</div>';
 
     // So entsteht die Steuer
@@ -2052,10 +2549,10 @@
     for (q = 1; q <= 4; q++) {
       var k = Y + '-Q' + q, e = D.kvn[k] || {}, netto = nz(e.brutto) - nz(e.vk) - nz(e.sonst);
       sb += nz(e.brutto); sv += nz(e.vk); ss += nz(e.sonst); sti += nz(e.ti);
-      karten += '<div class="card quartal"><div class="khead"><h2>Q' + q + '</h2><span class="muted small">Zufluss ' + eur(zufluss[q - 1]) + '</span></div>' +
-        '<div class="qbar"><i style="width:' + (zufluss[q - 1] / maxZ * 100).toFixed(1) + '%"></i></div>' +
+      karten += gruppeKarte('kv-' + q, 'Q' + q, (nz(e.brutto) ? 'Bescheid ' + eur(e.brutto) : 'Bescheid noch offen') + ' · aufs Konto ' + eur(zufluss[q - 1]) +
+        '<span class="qbar"><i style="width:' + (zufluss[q - 1] / maxZ * 100).toFixed(1) + '%"></i></span>',
         '<div class="fzgruppe">' + feldZeile('kvn.' + k + '.brutto', e.brutto, 'Honorar laut Bescheid') + feldZeile('kvn.' + k + '.vk', e.vk, 'Verwaltungskosten') + feldZeile('kvn.' + k + '.sonst', e.sonst, 'Sonstige Abzüge') + feldZeile('kvn.' + k + '.ti', e.ti, 'TI-Pauschale') + '</div>' +
-        (nz(e.brutto) ? '<p class="satz small">Netto aus dem Bescheid: <b>' + eur(netto) + '</b>' + (nz(e.ti) ? ' · mit TI-Pauschale <b>' + eur(netto + nz(e.ti)) + '</b>' : '') + (e.bescheid ? ' · Bescheid vom ' + esc(e.bescheid) : '') + '</p>' : '') + '</div>';
+        (nz(e.brutto) ? '<p class="satz small">Netto aus dem Bescheid: <b>' + eur(netto) + '</b>' + (nz(e.ti) ? ' · mit TI-Pauschale <b>' + eur(netto + nz(e.ti)) + '</b>' : '') + (e.bescheid ? ' · Bescheid vom ' + esc(e.bescheid) : '') + '</p>' : ''));
     }
     var h = '<h1>KVN ' + Y + '</h1>';
     h += '<div class="card hero">' + kopf('Zahlungseingang', 'Für die Steuer zählt, was auf dem Konto ankommt (nach Abzug der Verwaltungskosten). Die Bescheide zeigen, was du je Quartal erarbeitet hast. Abschläge und Restzahlungen eines Quartals kommen oft erst im Folgequartal oder Folgejahr.') +
@@ -2126,7 +2623,7 @@
    * Beträge nominal, ausgehend vom heutigen verfügbaren Betrag (ohne Einkommenssteigerung). */
   var lpCache = { key: '', v: null };
   function lebensplan() {
-    var heute = new Date(), key = (D.meta && D.meta.geaendert) + '|' + heute.getFullYear() + '-' + heute.getMonth();
+    var heute = new Date(), key = speicherStand + '|' + (D.meta && D.meta.geaendert) + '|' + heute.getFullYear() + '-' + heute.getMonth();
     if (lpCache.key === key && lpCache.v) return lpCache.v;
     var B = gesamtBasis(), v = D.vorsorge;
     var i0 = heute.getFullYear() * 12 + heute.getMonth() + 1, iEnde = (heute.getFullYear() + 26) * 12;
@@ -2190,8 +2687,8 @@
       (basis > 0 ? '<div class="euro" role="img" aria-label="Aufteilung">' + balken.map(function (t) { return '<i style="width:' + (Math.max(0, t.w) / basis * 100).toFixed(2) + '%;background:' + t.f + '"></i>'; }).join('') + '</div>' +
         '<div class="gsleg">' + balken.map(function (t) { return '<span><i style="background:' + t.f + '"></i>' + t.n + '</span><b>' + eur(t.w) + '</b>'; }).join('') + '</div>' : '') +
       '<p class="satz small">' + (!konsum ? 'Trag unten ein, was du im Monat zum Leben brauchst.' : rest >= 0 ? 'Nach Lebensbedarf und Sparraten bleiben <b>' + eur(rest) + '</b> im Monat frei.' : '<b>Überplant um ' + eur(-rest) + ' im Monat</b> – Sparraten oder Lebensbedarf passen noch nicht zusammen.') + '</p>' +
-      '<div class="fzgruppe">' + feldZeile('gesamt.konsum', D.gesamt.konsum, 'Lebensbedarf im Monat (€)', 'privat, ohne Sparraten') +
-      feldZeile('gesamt.verfManuell', D.gesamt.verfManuell, 'Verfügbar im Monat – eigener Wert (€)', 'optional, z. B. aus dem Finanzbericht; dann oben „Eigener Wert“ wählen') + '</div></div>';
+      '<details class="mehr innen" data-auf="gs-angaben"' + (ui.offen['gs-angaben'] || !konsum ? ' open' : '') + '><summary><span>Beträge ändern</span></summary><div class="mehrinhalt"><div class="fzgruppe">' + feldZeile('gesamt.konsum', D.gesamt.konsum, 'Lebensbedarf im Monat (€)', 'privat, ohne Sparraten') +
+      feldZeile('gesamt.verfManuell', D.gesamt.verfManuell, 'Verfügbar im Monat – eigener Wert (€)', 'optional, z. B. aus dem Finanzbericht; dann oben „Eigener Wert“ wählen') + '</div></div></details></div>';
 
     // 1b. Lebensplan: Monatsrest im Zeitverlauf
     h += lebensplanKarte();
@@ -2274,14 +2771,14 @@
       if (t.av) teile.push('Altersvorsorgedepot ' + eur(t.av));
       if (t.pvwPlus >= 20) teile.push('Versorgungswerk +' + eur(t.pvwPlus) + ' netto');
       if (t.ereignisse) teile.push((t.aktiv.join(', ') || 'Ereignisse') + ' ' + eur(t.ereignisse));
-      return '<div class="zahlung"><span><b>ab ' + monatText(pt.i) + '</b><small>' + esc(pt.grund) + '<br>' + teile.join(' · ') + '</small></span><b class="' + (t.rest < 0 ? 'neg' : '') + '">' + (t.rest < 0 ? 'überplant ' + eur(-t.rest) : eur(t.rest)) + '</b></div>';
+      return '<details class="lpstufe"><summary><span><b>ab ' + monatText(pt.i) + '</b><small>' + esc(pt.grund) + '</small></span><b class="' + (t.rest < 0 ? 'neg' : '') + '">' + (t.rest < 0 ? 'überplant ' + eur(-t.rest) : eur(t.rest)) + '</b></summary><p class="muted small">' + teile.join(' · ') + '</p></details>';
     }).join('') + '</div>';
     var negativ = L.punkte.filter(function (pt) { return pt.t.rest < 0; })[0];
     return '<div class="card">' + kopf('Was im Monat bleibt – und wann es sich ändert', 'Ausgangspunkt ist der verfügbare Betrag von oben (' + eur(L.B.q.monat) + ', ' + esc(L.B.q.name) + '). Abgezogen werden Lebensbedarf, Aktien-ETF mit seiner jährlichen Steigerung, Altersvorsorgedepot, Mehrzahlung ins Versorgungswerk, der höhere Pflichtbeitrag laut Beitragsplan (netto nach Steuerersparnis zum Grenzsteuersatz ' + Math.round(L.grenz * 100) + ' %) und die Mehrkosten deiner Ereignisse. Beträge nominal, ohne Einkommenssteigerung.', 'So wird gerechnet') +
       '<p class="muted small" style="margin-top:0">Rest im Monat – das ist, was fürs Eigenkapital bleibt:</p>' + zeit +
       (negativ ? '<p class="note bad small">Ab ' + monatText(negativ.i) + ' reicht das Geld nicht für alle Sparraten. Dann die Aktien-ETF-Rate senken oder vom Eigenkapital zehren.</p>' : '') +
       (k.sparModus !== 'rest' ? '<div class="btns"><button class="btn" data-act="set" data-path="eigenkapital.sparModus" data-v="rest">Als Sparrate fürs Eigenkapital übernehmen</button></div>' : '<p class="muted small">Der Eigenkapital-Rechner spart genau diesen Rest.</p>') +
-      '<h3>Ereignisse</h3>' + liste + neu + '</div>';
+      '<details class="mehr innen" data-auf="lp-ereignisse"' + (ui.offen['lp-ereignisse'] ? ' open' : '') + '><summary><span>Ereignisse ändern' + (ev.length ? '<small>' + ev.map(function (e) { return esc(e.name); }).join(' · ') + '</small>' : '') + '</span></summary><div class="mehrinhalt">' + liste + neu + '</div></details></div>';
   }
 
   // ---------------------------------------------------------------- Ansicht: Eigenkapital
@@ -2312,21 +2809,20 @@
       [3, 4, 5, 6, 7, 8, 9, 10].map(function (d) { var j = hj + d, x = Vorsorge.eigenkapital(ekEingabe({ kaufjahr: j }), Object.assign({ _intern: true }, opt)); return '<button data-act="ek-jahr" data-j="' + j + '" aria-pressed="' + (j === r.kaufjahr) + '"><span>' + j + '</span><b>' + Math.min(999, Math.round(x.anteil * 100)) + ' %</b></button>'; }).join('') + '</div></div>';
 
     var teil = function (titel, betrag, unter, zeilen, infoText) {
-      return '<div class="card">' + kopf(titel, infoText) + '<div class="gross mittel">' + eur(f(betrag)) + ' <small>' + unter + '</small></div><p class="muted small">' + zeilen + '</p></div>';
+      return { wert: '<b class="gw">' + eur(f(betrag)) + '</b> ' + unter, text: '<div class="teiltext"><p class="muted small">' + zeilen + '</p>' + info(infoText, titel) + '</div><h3>Angaben</h3>' };
     };
-    h += '<div class="antworten">';
-    h += teil('Kaufpreis und Nebenkosten', r.preis + r.nk.summe, 'insgesamt',
+    var T = {};
+    T.ziel = teil('Kaufpreis und Nebenkosten', r.preis + r.nk.summe, 'insgesamt',
       'Kaufpreis ' + eur(f(r.preis)) + '<br>Grunderwerbsteuer ' + eur(f(r.nk.grest)) + ' · Notar und Grundbuch ' + eur(f(r.nk.notar)) + (r.nk.makler ? ' · Makler ' + eur(f(r.nk.makler)) : ''),
       'Die Nebenkosten muss die Bank in der Regel nicht finanzieren – sie sollten aus dem Eigenkapital kommen. Grunderwerbsteuer in Niedersachsen: 5,0 %. Notar und Grundbuch liegen meist bei 1,3–2 %, ein Makler (Käuferanteil) oft bei 3,57 %.');
-    h += teil('Finanzierung', r.rateMonat, 'Rate im Monat',
+    T.kredit = teil('Finanzierung', r.rateMonat, 'Rate im Monat',
       'Darlehen ' + eur(f(r.darlehen)) + ' · ' + Math.round(r.beleihung * 100) + ' % des Kaufpreises<br>' + pct(nz(k.zins)) + ' Zins, ' + pct(nz(k.tilgung)) + ' Anfangstilgung' + (nom ? '' : ' · nominal ' + eur(r.rateMonatNominal)),
       'Annuität: Darlehen × (Zins + Anfangstilgung) ÷ 12. Je mehr Eigenkapital, desto niedriger der Beleihungsauslauf – unter 80 % oder 60 % gibt es meist bessere Zinsen. Bauzinsen mit 10 Jahren Zinsbindung lagen Ende 2026 um 4,1–4,5 %.');
-    h += teil('Geldmarkt-ETF', r.depot, 'im Kaufjahr',
+    T.sparen = teil('Geldmarkt-ETF', r.depot, 'im Kaufjahr',
       'eingezahlt ' + eur(f(r.eingezahlt)) + ' · Zinserträge ' + eur(f(r.ertrag)) + ' · Steuer ' + eur(f(r.steuer)) + (nz(k.notgroschen) ? '<br>davon bleiben ' + eur(nom ? nz(k.notgroschen) * r.faktorNominal : nz(k.notgroschen)) + ' als Notreserve liegen' : '') + (nz(k.weiteres) ? '<br>plus weiteres Eigenkapital ' + eur(f(nz(k.weiteres))) : ''),
       'Geldmarkt-ETFs folgen dem Tageszins €STR (Ende 2026 rund 2,4 %) abzüglich geringer Kosten – sinkt der EZB-Zins, sinkt auch die Rendite. Erträge sind voll steuerpflichtig (keine Teilfreistellung); vor dem Kauf nutzt der Geldmarkt-ETF deinen Sparerpauschbetrag zuerst, der Rest bleibt dem Aktien-ETF.');
-    h += '</div>';
 
-    h += gruppeKarte('ek-ziel', 'Ziel – Angaben', eur(nz(k.kaufpreis)) + ' (heute) · Kauf ' + r.kaufjahr + ' · ' + Math.round(nz(k.ekQuote) * 100) + ' % + Nebenkosten', zielFelder);
+    h += gruppeKarte('ek-ziel', 'Kaufpreis und Nebenkosten', T.ziel.wert, T.ziel.text + zielFelder);
     var restModus = k.sparModus === 'rest', L = restModus ? lebensplan() : null;
     var einm = (k.einmal || []).length ? '<div class="zahlungen">' + k.einmal.map(function (e, n) {
       var p = 'eigenkapital.einmal.' + n;
@@ -2340,15 +2836,16 @@
       '<div class="btns"><button class="btn" data-act="ek-einmal-neu">Einmalzahlung hinzufügen</button></div>';
     var modusFeld = '<label class="fz"><span>Sparrate<small>„Monatsrest“ übernimmt, was laut Gesamtsicht im Monat übrig bleibt – mit Kindern, Umzug und höherem Versorgungswerk-Beitrag</small></span><select data-bind="eigenkapital.sparModus"><option value="fest"' + (!restModus ? ' selected' : '') + '>fester Betrag</option><option value="rest"' + (restModus ? ' selected' : '') + '>Monatsrest aus der Gesamtsicht</option></select></label>';
     var restInfo = restModus ? '<p class="muted small">Monatsrest laut <a href="#gesamt">Gesamtsicht</a>: ' + L.punkte.slice(0, 6).map(function (pt) { return 'ab ' + monatText(pt.i) + ' ' + eur(pt.t.rest); }).join(' · ') + '</p>' : '';
-    h += gruppeKarte('ek-sparen', 'Sparen – Angaben', (restModus ? 'Monatsrest (jetzt ' + eur(L.punkte.length ? L.punkte[0].t.rest : 0) + ')' : eur(nz(k.sparrate))) + ' im Monat · Rendite ' + pct(nz(k.rendite)) + ((k.einmal || []).length ? ' · ' + k.einmal.length + ' Einmalzahlung' + (k.einmal.length > 1 ? 'en' : '') : ''),
+    h += gruppeKarte('ek-sparen', 'Geldmarkt-ETF', T.sparen.wert,
+      T.sparen.text + '<p class="muted small">Sparrate: ' + (restModus ? 'Monatsrest, jetzt ' + eur(L.punkte.length ? L.punkte[0].t.rest : 0) : eur(nz(k.sparrate))) + ' im Monat</p>' +
       '<div class="fzgruppe">' + feldZeile('eigenkapital.kapital', k.kapital, 'Geldmarkt-ETF heute (€)') + feldZeile('eigenkapital.notgroschen', k.notgroschen, 'davon Notreserve, bleibt auch nach dem Kauf liegen (€)') + modusFeld +
       (restModus ? '' : feldZeile('eigenkapital.sparrate', k.sparrate, 'Sparrate (€/Monat)') + pz('eigenkapital.dynamik', k.dynamik, 'Sparrate steigt % p. a.')) +
       pz('eigenkapital.rendite', k.rendite, 'Rendite nach Kosten % p. a.', 0.1, '€STR Ende 2026 ≈ 2,4 %') + feldZeile('eigenkapital.spb', k.spb, 'Sparerpauschbetrag dafür (€)', 'insgesamt 1.000 €, Rest für den Aktien-ETF') +
       feldZeile('eigenkapital.weiteres', k.weiteres, 'Weiteres Eigenkapital zum Kauf (heute, €)', 'z. B. Anteil der Partnerin, Bausparguthaben, Schenkung') + '</div>' + restInfo +
       '<h3>Einmalzahlungen in den Geldmarkt-ETF</h3>' + einm + einmNeu +
       '<p class="muted small">Auch das Altersvorsorgedepot kann für eine selbst genutzte Immobilie förderunschädlich entnommen werden; wie das später versteuert wird, ist noch nicht geklärt – deshalb hier nicht eingerechnet.</p>');
-    h += gruppeKarte('ek-kredit', 'Finanzierung – Annahmen', pct(nz(k.zins)) + ' Zins · ' + pct(nz(k.tilgung)) + ' Tilgung',
-      '<div class="fzgruppe">' + pz('eigenkapital.zins', k.zins, 'Sollzins % p. a.', 0.05) + pz('eigenkapital.tilgung', k.tilgung, 'Anfangstilgung % p. a.', 0.25) +
+    h += gruppeKarte('ek-kredit', 'Finanzierung', T.kredit.wert,
+      T.kredit.text + '<div class="fzgruppe">' + pz('eigenkapital.zins', k.zins, 'Sollzins % p. a.', 0.05) + pz('eigenkapital.tilgung', k.tilgung, 'Anfangstilgung % p. a.', 0.25) +
       '<label class="fz"><span>Inflation % p. a.</span><input type="number" step="0.1" data-bindpct="settings.inflation" value="' + D.settings.inflation * 100 + '"></label></div>');
     return h;
   }
@@ -2378,39 +2875,38 @@
     // Bausteine
     var plus1000 = Vorsorge.rechne(vorsorgeEingabe(1000), A).brutto.pvw - r.brutto.pvw;
     var teil = function (titel, betrag, faktor, zeile2, infoText) {
-      return '<div class="card">' + kopf(titel, infoText) + '<div class="gross mittel">' + eur(f(betrag, faktor)) + ' <small>brutto im Monat</small></div><p class="muted small">' + zeile2 + '</p></div>';
+      return { wert: '<b class="gw">' + eur(f(betrag, faktor)) + '</b> brutto im Monat', zahl: eur(f(betrag, faktor)), text: '<div class="teiltext"><p class="muted small">' + zeile2 + '</p>' + info(infoText, titel) + '</div>' };
     };
-    h += '<div class="antworten">';
-    h += teil('Versorgungswerk', r.brutto.pvw, r.frueh ? r.frueh.faktorNominal : fv,
+    var T = {};
+    T.pvw = teil('Versorgungswerk', r.brutto.pvw, r.frueh ? r.frueh.faktorNominal : fv,
       'ab ' + monatJahr(r.pvw.beginn) + ' · Generationenfaktor ' + r.pvw.gf.toFixed(4).replace('.', ',') + (r.pvw.zuschlag ? ' · Zuschlag +' + (r.pvw.zuschlag * 100).toFixed(2).replace('.', ',') + ' %' : '') +
       '<br>Beitrag: ' + zehntel(nz(v.pvw.quote)) + (r.pvw.ermEnde ? ' bis ' + monatJahr(r.pvw.ermEnde) + ', danach ' + zehntel(Math.max(0.5, nz(v.pvw.quoteDanach))) : (pvwPlanAktiv() ? '' : ' (Beginn der Selbstständigkeit fehlt)')) +
       '<br>Je 1.000 € Mehrzahlung jedes Jahr bis zur Rente: +' + eur(plus1000) + ' Rente im Monat (in heutigem Geld)',
       'Satzung des PVW ab 2027, § 36: Je Beitragsjahr entsteht ein Rentenbaustein (Beitragsquotient × Bemessungsfaktor nach Lebensalter). Die Summe wird mit dem Generationenfaktor (sinkt je Jahr ab 2023 um 0,0025) und dem Überschussfaktor ÜF1 gewichtet; Aufschub nach 62 bringt Zuschläge (Tabelle 3a). Beiträge (§§ 24, 25): ermäßigt mit 1/10 bis 4/10 nur in den ersten drei Jahren der Selbstständigkeit – mit der Übergangsregel des § 25 Abs. 5 zwei Jahre länger –, danach mindestens 5/10 des Höchstbeitrags. Ab 62 kann die Beitragspflicht bis zum Rentenbeginn ruhen oder ermäßigt werden. Die Rentenbausteine sind feste Eurobeträge – ohne Überschüsse verliert die Rente an Kaufkraft.');
-    h += teil('Gesetzliche Rente', r.brutto.drv, fv, 'ab ' + monatJahr(r.drv.beginn) + ' · ' + String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Rentenwert 42,52 €' + (r.drv.zuschlag ? ' · Zuschlag +' + Math.round(r.drv.zuschlag * 100) + ' %' : ''),
+    T.drv = teil('Gesetzliche Rente', r.brutto.drv, fv, 'ab ' + monatJahr(r.drv.beginn) + ' · ' + String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Rentenwert 42,52 €' + (r.drv.zuschlag ? ' · Zuschlag +' + Math.round(r.drv.zuschlag * 100) + ' %' : ''),
       'Entgeltpunkte × aktueller Rentenwert (42,52 € seit 1.7.2026), jährlich angepasst mit ' + pct(nz(v.drv.anpassung)) + '. Regelaltersrente mit 67; für jeden Monat späteren Beginn 0,5 % Zuschlag. Eine vorzeitige Rente setzt 35 Versicherungsjahre voraus.');
-    h += teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Kein Anspruch – keine Rente eingerechnet.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Anspruch bei der VBL klären</b>' : '')),
+    T.vbl = teil('VBL', r.brutto.vbl, fv, (v.vbl.wartezeit === 'nein' ? '<b>Kein Anspruch – keine Rente eingerechnet.</b>' : String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte × 4 €' + (v.vbl.wartezeit === 'offen' ? ' · <b>Anspruch bei der VBL klären</b>' : '')),
       'Betriebsrente der VBLklassik: Versorgungspunkte × 4 € Messbetrag, Beginn mit der gesetzlichen Rente. Voraussetzung sind 60 Umlage-/Beitragsmonate (§ 34 VBL-Satzung). Weniger Monate reichen, soweit die Anwartschaft nach dem Betriebsrentengesetz unverfallbar ist (in der Regel: Pflichtversicherung mindestens 3 Jahre, Ausscheiden ab 2018 mit mindestens 21 Jahren) – das bestätigt die VBL. Bis zum Rentenbeginn steigt die Rente nicht und verliert daher an Kaufkraft; im Bezug steigt sie jährlich um 1 %.');
     var dp = r.depots, et = v.etf;
     if (dp) {
       var avAn = et.av.aktiv !== 'nein';
-      h += teil('Altersvorsorgedepot', avAn ? dp.av.monatBrutto : 0, fv,
+      T.av = teil('Altersvorsorgedepot', avAn ? dp.av.monatBrutto : 0, fv,
         avAn ? 'ab ' + dp.av.alter + ' bis ' + dp.endalter + ' · Kapital dann ' + eur(dp.av.kapital) + ' (heute)<br>Du zahlst ' + eur(dp.av.eigen / 12) + ' im Monat, der Staat legt ' + eur(dp.av.zulage / 12) + ' Zulage dazu' +
           (dp.av.erstattung ? ', das Finanzamt erstattet zusätzlich etwa ' + eur(dp.av.erstattung / 12) + (et.av.reinvest !== 'nein' ? ' (fließt ins freie Depot)' : '') : '') : 'nicht eingeplant',
         'Gefördertes Depot ab 2027 (Altersvorsorgereformgesetz). Zulage 50 % auf die ersten 360 € und 25 % bis 1.800 € Eigenbeitrag (höchstens 540 €), dazu Sonderausgabenabzug bis 1.800 € + Zulage; das Finanzamt erstattet, was über die Zulage hinaus Steuer spart. Ansparen bis unter 67, Auszahlung frühestens mit 65 als Auszahlplan (mindestens bis 85), voll steuerpflichtig. Vorzeitige Entnahme kostet die Förderung (außer für eine selbst genutzte Immobilie). Annahme: als Rentner in der KVdR keine Kranken-/Pflegebeiträge darauf (wie bei Riester).');
-      h += teil('Freies ETF-Depot', dp.frei.monatBrutto, r.frueh ? r.frueh.faktorNominal : fv,
+      T.frei = teil('Freies ETF-Depot', dp.frei.monatBrutto, r.frueh ? r.frueh.faktorNominal : fv,
         nz(et.frei.sparrate) || nz(et.frei.kapital) ? 'ab ' + (dp.frei.beginnJahr - +v.geburt.slice(0, 4)) + ' bis ' + dp.endalter + ' · Kapital dann ' + eur(dp.frei.kapital) + ' (heute)<br>Sparrate ' + eur(nz(et.frei.sparrate)) + ' im Monat · Steuer auf Entnahmen etwa ' + eur(dp.frei.monatSteuer) + ' im Monat'
-          : 'Trag unter „Depots – Angaben“ deine Sparrate ein.',
+          : 'Trag unten deine Sparrate ein.',
         'Aktien-ETF ohne Förderung, jederzeit verfügbar. Jährlich Vorabpauschale (70 % des Basiszinses, höchstens der Wertzuwachs; Teilfreistellung 30 %; Sparerpauschbetrag 1.000 €), die Steuer wird aus dem Depot bezahlt. Ab Rentenbeginn eine mit der Inflation steigende Entnahme bis zum Endalter; versteuert wird nur der Gewinnanteil mit Abgeltungsteuer (inkl. Soli und Kirchensteuer).');
     }
-    h += '</div>';
 
     // Eingaben
     var sel2 = function (pfad, wert, opts) { return '<select data-bind="' + pfad + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (String(wert) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
     var hjP = new Date().getFullYear(), hbM = Vorsorge.hoechstbeitrag(hjP) / 12, planAn = pvwPlanAktiv();
     var ermEnde = planAn ? r.pvw.ermEnde : null;
     var pvwZus = eur(nz(v.pvw.quote) * hbM) + ' im Monat' + (ermEnde ? ' bis ' + monatJahr(ermEnde) + ', danach ' + eur(Math.max(0.5, nz(v.pvw.quoteDanach)) * hbM) : '') + (nz(v.pvw.mehr) ? ' · Mehrzahlung ' + eur(nz(v.pvw.mehr)) + '/Jahr' : '');
-    h += gruppeKarte('vs-pvw', 'Versorgungswerk – Angaben', pvwZus,
-      (!planAn ? '<p class="satz small"><b>Trag ein, seit wann du selbstständig bist.</b> Der ermäßigte Beitrag gilt nur in den ersten drei Jahren (Satzung 2027, § 25), danach mindestens 5/10. Bis dahin rechnet die App durchgehend mit ' + zehntel(nz(v.pvw.quote)) + '.</p>' : '') +
+    h += gruppeKarte('vs-pvw', 'Versorgungswerk', T.pvw.wert,
+      T.pvw.text + '<h3>Angaben</h3><p class="muted small">Beitrag ' + pvwZus + '</p>' + (!planAn ? '<p class="satz small"><b>Trag ein, seit wann du selbstständig bist.</b> Der ermäßigte Beitrag gilt nur in den ersten drei Jahren (Satzung 2027, § 25), danach mindestens 5/10. Bis dahin rechnet die App durchgehend mit ' + zehntel(nz(v.pvw.quote)) + '.</p>' : '') +
       '<div class="fzgruppe">' + feldZeile('vorsorge.pvw.bisher62', v.pvw.bisher62, 'Anwartschaft zum 62. laut Bescheinigung (€/Monat)') + feldZeile('vorsorge.pvw.standJahr', v.pvw.standJahr, 'Beiträge darin bis Jahr') +
       feldZeile('vorsorge.pvw.hochrechnung62', v.pvw.hochrechnung62, 'Hochrechnung zum 62. laut Bescheinigung (€/Monat)', 'Spalte „ohne zukünftige Überschussfaktoren“') +
       '<label class="fz"><span>Selbstständig seit<small>laut PVW: Monat der Approbation</small></span><input type="month" data-bind="vorsorge.pvw.seit" value="' + esc(v.pvw.seit || '') + '"></label>' +
@@ -2422,20 +2918,20 @@
       (nz(v.pvw.hochrechnung62) > 0 ? '<p class="muted small">Überschussfaktor ÜF1 aus deiner Bescheinigung: <b>' + pvwUef1().toFixed(4).replace('.', ',') + '</b></p>'
         : feldZeile('vorsorge.pvw.uef1', v.pvw.uef1, 'Überschussfaktor ÜF1', 'oder oben die Hochrechnung zum 62. eintragen')) +
       '<label class="fz"><span>Überschuss p. a. bis Rentenbeginn %</span><input type="number" step="0.25" data-bindpct="vorsorge.pvw.ueberschuss" value="' + nz(v.pvw.ueberschuss) * 100 + '"></label></div>');
-    h += gruppeKarte('vs-drv', 'Gesetzliche Rente – Angaben', String(nz(v.drv.ep)).replace('.', ',') + ' Entgeltpunkte · Anpassung ' + pct(nz(v.drv.anpassung)),
-      '<div class="fzgruppe">' + feldZeile('vorsorge.drv.ep', v.drv.ep, 'Entgeltpunkte laut Renteninformation') +
+    h += gruppeKarte('vs-drv', 'Gesetzliche Rente', T.drv.wert,
+      T.drv.text + '<h3>Angaben</h3>' + '<div class="fzgruppe">' + feldZeile('vorsorge.drv.ep', v.drv.ep, 'Entgeltpunkte laut Renteninformation') +
       '<label class="fz"><span>Rentenanpassung p. a. %</span><input type="number" step="0.25" data-bindpct="vorsorge.drv.anpassung" value="' + nz(v.drv.anpassung) * 100 + '"></label></div>');
-    h += gruppeKarte('vs-vbl', 'VBL – Angaben', String(nz(v.vbl.vp)).replace('.', ',') + ' Versorgungspunkte · Anspruch ' + ({ ja: 'ja', nein: 'nein', offen: 'offen' })[v.vbl.wartezeit],
-      '<div class="fzgruppe">' + feldZeile('vorsorge.vbl.vp', v.vbl.vp, 'Versorgungspunkte') +
+    h += gruppeKarte('vs-vbl', 'VBL', T.vbl.wert + (v.vbl.wartezeit === 'offen' ? ' · Anspruch offen' : ''),
+      T.vbl.text + '<h3>Angaben</h3>' + '<div class="fzgruppe">' + feldZeile('vorsorge.vbl.vp', v.vbl.vp, 'Versorgungspunkte') +
       '<label class="fz"><span>Anspruch auf Betriebsrente<small>60 Monate erfüllt oder Anwartschaft unverfallbar</small></span><select data-bind="vorsorge.vbl.wartezeit">' + [['ja', 'ja'], ['nein', 'nein'], ['offen', 'weiß nicht']].map(function (o) { return '<option value="' + o[0] + '"' + (v.vbl.wartezeit === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>');
     if (dp) {
       var sel = function (pfad, wert, opts) { return '<select data-bind="' + pfad + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (wert === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
       var pz = function (pfad, wert, label, step) { return '<label class="fz"><span>' + label + '</span><input type="number" step="' + (step || 0.1) + '" data-bindpct="' + pfad + '" value="' + Math.round(nz(wert) * 10000) / 100 + '"></label>'; };
-      h += gruppeKarte('vs-depots', 'Depots – Angaben', (et.av.aktiv !== 'nein' ? 'Altersvorsorgedepot ' + eur(nz(et.av.eigen)) + '/Jahr · ' : '') + 'freies Depot ' + eur(nz(et.frei.sparrate)) + '/Monat · Rendite ' + pct(nz(et.rendite)),
-        '<h3>Altersvorsorgedepot</h3><div class="fzgruppe"><label class="fz"><span>Einplanen</span>' + sel('vorsorge.etf.av.aktiv', et.av.aktiv, [['ja', 'ja'], ['nein', 'nein']]) + '</label>' +
+      h += gruppeKarte('vs-depots', 'Depots', '<b class="gw">' + eur(f(dp.frei.monatBrutto, r.frueh ? r.frueh.faktorNominal : fv)) + '</b> freies Depot' + (et.av.aktiv !== 'nein' ? ' · <b class="gw">' + T.av.zahl + '</b> gefördert' : ''),
+        '<h3>Freies ETF-Depot</h3>' + T.frei.text + '<h3>Altersvorsorgedepot</h3>' + T.av.text + '<h3>Angaben Altersvorsorgedepot</h3><div class="fzgruppe"><label class="fz"><span>Einplanen</span>' + sel('vorsorge.etf.av.aktiv', et.av.aktiv, [['ja', 'ja'], ['nein', 'nein']]) + '</label>' +
         feldZeile('vorsorge.etf.av.eigen', et.av.eigen, 'Eigenbeitrag (€/Jahr)', 'gefördert bis 1.800 €') + pz('vorsorge.etf.av.kosten', et.av.kosten, 'Kosten % p. a.', 0.05) +
         '<label class="fz"><span>Steuererstattung ins freie Depot</span>' + sel('vorsorge.etf.av.reinvest', et.av.reinvest, [['ja', 'ja'], ['nein', 'nein']]) + '</label></div>' +
-        '<h3>Freies ETF-Depot</h3><div class="fzgruppe">' + feldZeile('vorsorge.etf.frei.kapital', et.frei.kapital, 'Startkapital (€)') + feldZeile('vorsorge.etf.frei.sparrate', et.frei.sparrate, 'Sparrate (€/Monat)') +
+        '<h3>Angaben freies Depot</h3><div class="fzgruppe">' + feldZeile('vorsorge.etf.frei.kapital', et.frei.kapital, 'Startkapital (€)') + feldZeile('vorsorge.etf.frei.sparrate', et.frei.sparrate, 'Sparrate (€/Monat)') +
         pz('vorsorge.etf.frei.dynamik', et.frei.dynamik, 'Sparrate steigt % p. a.') + pz('vorsorge.etf.frei.kosten', et.frei.kosten, 'Kosten (TER) % p. a.', 0.05) + '</div>' +
         '<h3>Für beide</h3><div class="fzgruppe">' + pz('vorsorge.etf.rendite', et.rendite, 'Rendite vor Kosten % p. a. (nominal)', 0.25) + pz('vorsorge.etf.basiszins', et.basiszins, 'Basiszins Vorabpauschale %', 0.1) +
         feldZeile('vorsorge.etf.endalter', et.endalter, 'Entnahme bis Alter') + feldZeile('vorsorge.etf.start', et.start, 'Sparbeginn (Jahr)') + '</div>' +
@@ -2488,17 +2984,17 @@
     var alleJahre = {}; D.szenarien.forEach(function (s) { Object.keys(s.jahre).forEach(function (y) { alleJahre[y] = 1; }); });
     var jl = Object.keys(alleJahre).map(Number).sort();
     var serien = D.szenarien.slice(0, 4).map(function (s) { return { name: s.name, werte: jl.map(function (y) { return s.jahre[y] ? szRechne(s, y).verfuegbar / 12 : 0; }) }; });
-    var leer = erg.umsatz === 0;
+    var leer = erg.umsatz === 0, allesLeer = D.szenarien.every(function (x) { return Object.keys(x.jahre).every(function (y) { return szRechne(x, +y).umsatz === 0; }); });
     h += '<div class="card">' + kopf('Szenarien', '„Bleibt pro Monat“ = Einnahmen − Betriebsausgaben − Anschaffungen − Steuern − private Vorsorge (bei Zusammenveranlagung mit Partnerin). Der Tarif ab 2027 wird mit ' + pct(D.settings.inflation) + ' p. a. fortgeschrieben (Einstellungen).') +
       '<div class="row" style="align-items:flex-end"><label class="f" style="max-width:260px"><span>Szenario</span><select id="sz-wahl">' + D.szenarien.map(function (s) { return '<option value="' + s.id + '"' + (s.id === sz.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label></div>' +
-      (leer ? '<div class="note">Dieses Jahr ist noch leer. <a href="#" data-act="sz-prognose">Aus der Hochrechnung ' + Y + ' füllen</a> – danach musst du nur noch anpassen.</div>' : '') +
-      '<p class="muted small" style="margin:4px 0 0">Bleibt pro Monat</p>' + linienChart(serien, jl) +
-      '<div class="jahrchips">' + ys.map(function (y) { var e2 = szRechne(sz, y); return '<button data-act="sz-jahr" data-y="' + y + '" aria-pressed="' + (y === jy) + '"><span>' + y + '</span><b>' + eur(e2.verfuegbar / 12) + '</b></button>'; }).join('') + '</div></div>';
+      (leer ? '<p class="satz small">Noch leer. Die App füllt die Jahre aus der Hochrechnung ' + Y + ', danach passt du nur noch an.</p><div class="btns"><button class="btn primary" data-act="sz-prognose">Jahre füllen</button></div>' : '') +
+      (allesLeer ? '</div>' : '<p class="muted small" style="margin:4px 0 0">Bleibt pro Monat</p>' + linienChart(serien, jl) +
+      '<div class="jahrchips">' + ys.map(function (y) { var e2 = szRechne(sz, y); return '<button data-act="sz-jahr" data-y="' + y + '" aria-pressed="' + (y === jy) + '"><span>' + y + '</span><b>' + eur(e2.verfuegbar / 12) + '</b></button>'; }).join('') + '</div></div>');
 
     // Gewähltes Jahr
     var gruppenF = [], cur = null;
     SZ_FELDER.forEach(function (f) { if (f.grp) { cur = { n: f.grp, f: [] }; gruppenF.push(cur); } else cur.f.push(f); });
-    h += '<div class="card hero">' + kopf(sz.name + ' · ' + jy) +
+    if (!allesLeer) h += '<div class="card hero">' + kopf(sz.name + ' · ' + jy) +
       '<div class="gross mittel">' + eur(erg.verfuegbar / 12) + ' <small>bleiben pro Monat</small></div>' +
       '<div class="pills"><span>Umsatz <b>' + eur(erg.umsatz) + '</b></span><span>Gewinn <b>' + eur(erg.gewinn) + '</b></span><span>Steuern <b>' + eur(erg.R.gesamt) + '</b></span><span>Ø <b>' + pct(erg.R.durchschnitt, 0) + '</b></span></div></div>';
     gruppenF.forEach(function (g, gi) {
@@ -2521,7 +3017,10 @@
   function viewDaten() {
     var h = '<h1>Einstellungen</h1>';
     h += gruppeKarte('e-darstellung', 'Darstellung', SCHEMATA.filter(function (x) { return x[0] === (D.settings.schema || 'auto'); })[0][1] + ' · ' + (AKZENTE[D.settings.akzent] || AKZENTE.petrol)[0], darstellungKarte());
-    h += gruppeKarte('e-leiste', 'Leiste anpassen', sichtbareBereiche().map(function (id) { return BEREICH_NAME[id]; }).join(' · '), anpassenListe('nav'));
+    h += gruppeKarte('e-leiste', 'Bereiche unter „Planen“', sichtbareBereiche().map(function (id) { return BEREICH_NAME[id]; }).join(' · '), anpassenListe('nav'));
+    var Hh = D.heute;
+    h += gruppeKarte('e-heute', 'Heute-Seite', 'Puffer ' + eur(nz(Hh.puffer)) + ' · Steuer ' + eur(nz(Hh.steuerRate)) + ' im Monat · meldet ab ' + Math.round((nz(Hh.schwelleP) || 0.25) * 100) + ' % und ' + eur(nz(Hh.schwelleE) || 50),
+      festeFelder() + '<h3>Was gilt als Abweichung?</h3><div class="fzgruppe"><label class="fz"><span>ab Unterschied in %</span><input type="number" step="5" data-bindpct="heute.schwelleP" value="' + Math.round((nz(Hh.schwelleP) || 0.25) * 100) + '"></label>' + feldZeile('heute.schwelleE', nz(Hh.schwelleE) || 50, 'und zugleich ab €') + feldZeile('heute.gross', nz(Hh.gross) || 200, 'Neuer Empfänger ab €') + '</div>');
     var ks = kartenOrdnung();
     h += gruppeKarte('e-karten', 'Übersicht anpassen', (ks.order.length - ks.aus.length) + ' von ' + ks.order.length + ' Karten sichtbar', anpassenListe('karten'));
 
@@ -2584,7 +3083,7 @@
     return h;
   }
 
-  var VIEWS = { uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, eigenkapital: viewEigenkapital, gesamt: viewGesamt, daten: viewDaten };
+  var VIEWS = { heute: viewHeute, planen: viewPlanen, uebersicht: viewUebersicht, buchungen: viewBuchungen, steuer: viewSteuer, kvn: viewKVN, planung: viewPlanung, alter: viewAlter, eigenkapital: viewEigenkapital, gesamt: viewGesamt, daten: viewDaten };
 
   // ---------------------------------------------------------------- Zuordnen: eine Buchung nach der anderen
   var ritual = null;
@@ -2702,7 +3201,7 @@
   // ---------------------------------------------------------------- Installation als App
   var installEvt = null;
   function istApp() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; if (ui.tab === 'uebersicht' || ui.tab === 'daten') render(); });
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; if (ui.tab === 'heute' || ui.tab === 'daten') render(); });
   window.addEventListener('appinstalled', function () { installEvt = null; toast('Installiert. Öffne den Finanzkompass künftig über sein App-Symbol.'); render(); });
   function installieren() {
     if (!installEvt) { toast('Chrome-Menü ⋮ → „App installieren“'); return; }
@@ -2842,7 +3341,28 @@
       case 'akzent': D.settings.akzent = a.dataset.v; darstellungAnwenden(); save(); break;
       case 'karte-blatt': karteBlatt(a.dataset.k); break;
       case 'info': e.preventDefault(); e.stopPropagation(); infoBlatt(a.dataset.k); break;
-      case 'mehr-blatt': mehrBlatt(); break;
+      case 'zurueck': if (history.state && history.state.fk === 'unterseite') history.back(); else zuSeite('planen'); break;
+      case 'h-blatt': hBlatt(a.dataset.k); break;
+      case 'h-monat': ui.hMonat = +a.dataset.i; $('#blatt-body').innerHTML = blattMonat(); break;
+      case 'h-buchungen': $('#dlg').close(); ui.jahr = +a.dataset.m.slice(0, 4); ui.filter = { monat: String(+a.dataset.m.slice(5, 7)), kat: '', suche: '', limit: 200 }; ui.scroll.buchungen = 0; render(); zuSeite('buchungen'); break;
+      case 'abw-ok': D.heute.gesehen[a.dataset.k] = isoHeute(); { var az = a.closest('.abw'); if (az && !ruhig()) { az.classList.add('geht'); setTimeout(function () { save(); }, 260); } else save(); } break;
+      case 'abw-zurueck': delete D.heute.gesehen[a.dataset.k]; save(); break;
+      case 'abw-zeigen': {
+        var aw = abweichungen().filter(function (x) { return x.key === a.dataset.k; })[0]; if (!aw) break;
+        if ($('#dlg').open) $('#dlg').close();
+        ui.jahr = +aw.datum.slice(0, 4); ui.filter = { monat: aw.art === 'monat' ? String(+aw.datum.slice(5, 7)) : '', kat: aw.art === 'monat' ? '' : aw.kat || '', suche: aw.art === 'ausgabe' || aw.art === 'einzahlung' ? String(aw.name).slice(0, 24) : '', limit: 200 };
+        if (ui.filter.suche) ui.filter.kat = '';
+        ui.scroll.buchungen = 0; render(); zuSeite('buchungen'); break;
+      }
+      case 'stand-gleich': D.heute.konto.am = D.heute.tagesgeld.am = isoHeute(); save(); break;
+      case 'umb-ok': umbuchungEintragen(); break;
+      case 'todo-ab': todoAbhaken(a.dataset.k, a); break;
+      case 'todo-auf': todoBlatt(a.dataset.k); break;
+      case 'todo-q': ui.todoQ = a.dataset.q; render(); break;
+      case 'todo-weg': D.heute.todos = D.heute.todos.filter(function (t) { return t.id !== a.dataset.k; }); $('#dlg').close(); save(); break;
+      case 'story': storyStart(a.dataset.q); break;
+      case 'story-w': storyWeiter(1); break;
+      case 'story-z': storyWeiter(-1); break;
       case 'anpassen': anpassenDialog(a.dataset.was); break;
       case 'anp-hoch': anpassenAendern(a.dataset.was, a.dataset.id, 'hoch'); break;
       case 'anp-runter': anpassenAendern(a.dataset.was, a.dataset.id, 'runter'); break;
@@ -3004,8 +3524,14 @@
     }
   });
 
+  document.addEventListener('pointerdown', function () { ui.gedrueckt = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { setTimeout(function () { ui.gedrueckt = false; if (ui.nachher) { ui.nachher = false; render(); } }, 0); }, true); });
+  document.addEventListener('submit', function (e) { if (e.target.dataset.form === 'todo') { e.preventDefault(); var f = $('#todo-text', e.target); todoNeu(f.value); } });
+  document.addEventListener('keydown', function (e) { if (e.target.id === 'todo-text' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); todoNeu(e.target.value); } });
   document.addEventListener('change', function (e) {
     var el = e.target;
+    if (el.dataset.bindleer) { setPath(el.dataset.bindleer, el.value === '' ? '' : nz(el.value)); save(); return; }
+    if (el.dataset.todotag) { D.heute.todos.forEach(function (t) { if (t.id === el.dataset.todotag) { t.faellig = el.value; if (el.value) t.q = Heute.quartal(el.value); } }); save(); return; }
     if (el.id === 'jahr') { ui.jahr = +el.value; ui.filter.limit = 200; render(); return; }
     if (el.id === 'sz-wahl') { ui.szId = el.value; render(); return; }
     if (el.dataset.filter) { ui.filter[el.dataset.filter] = el.value; ui.filter.limit = 200; render(); return; }
@@ -3032,7 +3558,12 @@
     if (el.dataset.bindpct) { setPath(el.dataset.bindpct, nz(el.value) / 100); save(); return; }
     if (el.dataset.bind) {
       var v = el.type === 'number' ? (el.value === '' ? (el.dataset.bind.indexOf('hochrechnung.manuell') === 0 ? '' : 0) : nz(el.value)) : el.value;
-      setPath(el.dataset.bind, v); save(); return;
+      setPath(el.dataset.bind, v);
+      // Kontostände merken sich ihr Datum; Steuer-Tagesgeld und „Zurückgelegt für Steuern“ sind dieselbe Zahl
+      if (el.dataset.bind === 'heute.konto.wert') D.heute.konto.am = isoHeute();
+      if (el.dataset.bind === 'heute.tagesgeld.wert') { D.heute.tagesgeld.am = isoHeute(); D.ruecklage.betrag = nz(v); }
+      if (el.dataset.bind === 'ruecklage.betrag') { D.heute.tagesgeld.wert = nz(v); D.heute.tagesgeld.am = isoHeute(); }
+      save(); return;
     }
   });
   document.addEventListener('input', function (e) {
@@ -3083,7 +3614,8 @@
   })();
   // ---------------------------------------------------------------- Start
   darstellungAnwenden();
-  if (!location.hash.replace('#', '')) ui.tab = sichtbareBereiche()[0] || 'uebersicht';
+  document.body.classList.add('start'); setTimeout(function () { document.body.classList.remove('start'); }, 2600); // Bilder nur beim Öffnen bewegen
+  if (!location.hash.replace('#', '') || ui.tab === 'uebersicht') ui.tab = 'heute';
   history.replaceState({ fk: 'start' }, '', location.pathname + location.search + '#' + ui.tab);
   render();
   if (/[?&]aktion=zuordnen/.test(location.search)) { history.replaceState(null, '', location.pathname + location.hash); setTimeout(ritualStart, 300); }
@@ -3096,7 +3628,7 @@
           dateiStatus = 'verbunden';
           return dateiLesen(h).then(function (inhalt) {
             if (inhalt && inhalt.meta && inhalt.meta.geaendert > D.meta.geaendert) {
-              D = inhalt; localStorage.setItem(STORE_KEY, JSON.stringify(D)); toast('Neuere Daten aus der Datei geladen');
+              D = migrate(inhalt); localStorage.setItem(STORE_KEY, JSON.stringify(D)); toast('Neuere Daten aus der Datei geladen');
             }
           });
         }
@@ -3119,5 +3651,5 @@
     });
   }
   // Test-Haken (nur für automatisierte Prüfung)
-  window.__fk = { auswertung: auswertung, parseBetrag: parseBetrag, parseDatum: parseDatum, splitCSV: splitCSV, szRechne: szRechne, data: function () { return D; }, wiederkehrend: wiederkehrend };
+  window.__fk = { auswertung: auswertung, parseBetrag: parseBetrag, parseDatum: parseDatum, splitCSV: splitCSV, szRechne: szRechne, data: function () { return D; }, wiederkehrend: wiederkehrend, abweichungen: abweichungen, steuerLage: steuerLage, neu: function () { speicherStand++; } };
 })();

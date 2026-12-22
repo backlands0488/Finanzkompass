@@ -803,3 +803,175 @@ label.fz input[type=month] { font-size: 14px; padding-left: 6px; padding-right: 
 .zahlung.lpzeile { align-items: flex-end; }
 .zahlung.lpzeile > .row { flex: 1 1 auto; }
 .zahlung.lpzeile label.f { display: flex; flex-direction: column; align-items: stretch; gap: 4px; font-size: 13px; }
+
+/* =====================================================================
+   2.0: Heute · Buchungen · Planen
+   Weniger Beschriftung, mehr Bild: Balken, Glas, Haus, Haken.
+   ===================================================================== */
+:root { --haus: #2F8F6B; --haus-soft: #D5E8DF; }
+:root[data-theme="dim"] { --haus: #6CC3A0; --haus-soft: #3F544C; }
+:root[data-theme="dark"] { --haus: #5DBB95; --haus-soft: #1C3129; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --haus: #5DBB95; --haus-soft: #1C3129; } :root[data-theme="dim"] { --haus: #6CC3A0; --haus-soft: #3F544C; } }
+
+/* Kopfzeile: Jahr nur dort, wo es etwas bewirkt */
+.jahrwahl { display: none; }
+body[data-ansicht="buchungen"] .jahrwahl, body[data-ansicht="steuer"] .jahrwahl, body[data-ansicht="kvn"] .jahrwahl, body[data-ansicht="uebersicht"] .jahrwahl { display: block; }
+.zurueck { align-items: center; gap: 4px; border: 0; background: none; color: var(--ink-2); font-weight: 600; min-height: 44px; padding: 0 12px 0 0; margin: -6px 0 2px -6px; cursor: pointer; }
+.zurueck svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 760px) {
+  nav.tabs { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; padding-left: 18px; padding-right: 18px; }
+  nav.tabs button { font-size: 12px; }
+  nav.tabs button svg { width: 22px; height: 22px; }
+  nav.tabs button.unter { color: var(--ink); }
+}
+
+.hkopf { margin: 8px 0 16px; }
+.hkopf h1 { font-size: 28px; line-height: 1.15; margin: 0; text-wrap: balance; }
+.hstand { border: 0; background: none; padding: 8px 0; min-height: 40px; color: var(--ink-3); font-size: var(--f-s); cursor: pointer; text-align: left; }
+.hstand u { text-underline-offset: 3px; }
+.hstand.alt { color: var(--warn); }
+.hzeile { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; margin-bottom: 12px; padding: 0 18px; border: 0; border-radius: var(--r-mittel); background: var(--accent-soft); color: var(--ink); cursor: pointer; text-align: left; }
+.antworten.heute { align-items: stretch; }
+@media (min-width: 900px) { .antworten.heute { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; } .antworten.heute > .halb { grid-column: span 1; } }
+
+/* Rein und raus */
+.h-geld.tippbar { display: block; text-align: left; }
+.h-geld .khead { align-items: baseline; margin-bottom: 12px; }
+.h-geld .rest { font-size: 26px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.gz { display: grid; grid-template-columns: 38px 1fr 74px; align-items: center; gap: 10px; margin: 10px 0; }
+.gz > span { color: var(--ink-2); font-size: 14px; }
+.gz > b { text-align: right; font-variant-numeric: tabular-nums; }
+.gb { position: relative; display: flex; gap: 2px; height: 20px; border-radius: 7px; background: var(--surface-2); }
+.gb i { display: block; height: 100%; border-radius: 3px; }
+.gb i:first-child { border-top-left-radius: 7px; border-bottom-left-radius: 7px; }
+.gb em { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+i.ein { background: var(--haus); } i.praxis { background: var(--teil-kosten); } i.steuer { background: var(--teil-steuer); } i.vorsorge { background: var(--teil-vorsorge); } i.aus { background: var(--teil-kosten); }
+.gleg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; font-size: 12px; color: var(--ink-3); }
+.gleg span::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; background: var(--teil-kosten); }
+.gleg .steuer::before { background: var(--teil-steuer); } .gleg .vorsorge::before { background: var(--teil-vorsorge); }
+.gleg .strich::before { width: 2px; height: 12px; border-radius: 1px; background: var(--ink); vertical-align: -2px; }
+
+/* Abweichungen */
+.h-abw.still { background: transparent; padding: 6px 4px; }
+.ruhe { margin: 0; color: var(--ink-2); }
+.ruhe .haken { margin-right: 6px; }
+.abw { display: flex; align-items: center; gap: 12px; padding: 8px 0; transition: opacity .24s ease, transform .24s ease; }
+.abw + .abw { border-top: 1px solid var(--line); }
+.abw::before { content: ''; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+.abw.gut::before { background: var(--haus); }
+.abw.weg::before { background: var(--surface-3); }
+.abw.geht { opacity: 0; transform: translateX(24px); }
+.abwtext { flex: 1; min-width: 0; border: 0; background: none; padding: 4px 0; text-align: left; cursor: pointer; color: var(--ink); overflow-wrap: anywhere; }
+.abwtext b { display: block; font-weight: 600; }
+.abwtext small { color: var(--ink-3); font-size: var(--f-s); }
+.mehrlink { border: 0; background: none; color: var(--ink-2); font-weight: 600; min-height: 40px; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Glas und Haus */
+.bild { width: 100%; max-width: 132px; height: auto; margin: 2px auto 4px; }
+.bild path, .bild rect { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.bild .kontur { stroke: var(--ink-3); }
+.bild .wasser { fill: var(--teil-steuer); }
+.bild .ok { stroke: var(--surface); stroke-width: 5; }
+.bild .plan { stroke: var(--ink-3); stroke-width: 1.8; stroke-dasharray: 3 4; opacity: .75; }
+.bild .fund { fill: var(--teil-kosten); }
+.bild .stein { fill: var(--haus); }
+.bild .dach { fill: var(--haus); }
+.grossbild .bild { max-width: 220px; display: block; }
+.halb.tippbar { justify-content: flex-start; }
+.kwert { font-size: 19px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.heute .kzeile { line-height: 1.4; }
+body.start .wasser { animation: steigen .9s cubic-bezier(.2,.8,.2,1) both; }
+body.start .stein { animation: fallen .4s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--i) * 60ms + 200ms); }
+body.start .gb i { animation: wachsen .7s cubic-bezier(.2,.8,.2,1) both; transform-origin: left; }
+@keyframes steigen { from { transform: translateY(60px); opacity: 0; } }
+@keyframes fallen { from { transform: translateY(-26px); opacity: 0; } }
+
+/* To-dos */
+.todobar { display: flex; gap: 4px; margin: 4px 0 8px; }
+.todobar i { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-3); transition: background .3s; }
+.todobar i.an { background: var(--haus); }
+.todo { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; min-height: 52px; }
+.todo + .todo { border-top: 1px solid var(--line); }
+.todohaken { width: 44px; height: 44px; margin-left: -8px; padding: 8px; border: 0; background: none; cursor: pointer; }
+.todohaken svg { width: 28px; height: 28px; display: block; }
+.todohaken circle { fill: transparent; stroke: var(--ink-3); stroke-width: 2; transition: fill .2s, stroke .2s; }
+.todohaken path { fill: none; stroke: var(--surface); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 20; stroke-dashoffset: 20; }
+.todo.fertig circle { fill: var(--haus); stroke: var(--haus); }
+.todo.fertig .todohaken path { stroke-dashoffset: 0; }
+.todo.frisch .todohaken svg { animation: plopp .45s ease-out; }
+.todo.frisch .todohaken path { transition: stroke-dashoffset .3s .12s ease-out; }
+.todotext { border: 0; background: none; text-align: left; padding: 8px 8px 8px 0; color: var(--ink); cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+.todotext b { font-weight: 550; display: block; }
+.todotext small { color: var(--ink-3); font-size: 12.5px; }
+.todo.fertig .todotext b { color: var(--ink-3); text-decoration: line-through; font-weight: 400; }
+.todotag { font-size: var(--f-s); color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.todotag.bald { color: var(--ink); font-weight: 600; } .todotag.spaet { color: var(--warn); font-weight: 600; }
+.todoneu { display: flex; gap: 8px; margin-top: 10px; }
+.todoneu textarea { flex: 1; resize: none; min-height: 44px; height: 44px; padding: 11px 12px; line-height: 1.35; }
+.todoneu .btn { width: 44px; padding: 0; justify-content: center; font-size: 22px; font-weight: 500; }
+
+.h-klein { display: flex; align-items: center; gap: 12px; text-align: left; border: 0; cursor: pointer; color: var(--ink); }
+.h-klein svg, .ms svg { flex: none; width: 26px; height: 26px; fill: none; stroke: var(--ink-2); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.h-klein b { display: block; font-weight: 600; line-height: 1.25; } .h-klein small { color: var(--ink-3); font-size: 12.5px; }
+.ms { display: flex; gap: 14px; align-items: center; padding: 10px 0; }
+.ms + .ms { border-top: 1px solid var(--line); }
+.ms b { display: block; font-weight: 550; } .ms small { color: var(--ink-3); }
+.ms.an svg { stroke: var(--haus); fill: var(--haus-soft); }
+
+/* Blätter */
+.satz.gr { font-size: 17px; line-height: 1.45; }
+.mtitel { margin-top: 4px; }
+.mstreif { display: flex; gap: 2px; margin-bottom: 14px; }
+.mstreif button { flex: 1; min-width: 0; border: 0; background: none; padding: 6px 0; border-radius: 8px; font-size: 11px; color: var(--ink-3); cursor: pointer; }
+.mstreif button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.mstreif span { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 76px; margin-bottom: 4px; }
+.mstreif i { width: 6px; border-radius: 2px 2px 0 0; min-height: 2px; }
+.grossfeld { font-size: 28px !important; font-weight: 700; text-align: center; min-height: 64px !important; }
+dialog .fzgruppe { grid-template-columns: minmax(0, 1fr); }
+
+/* Rückblick */
+dialog.story { width: min(440px, 100vw); height: min(760px, 100dvh); max-height: 100dvh; padding: 0; flex-direction: column; background: var(--bg); }
+dialog.story[open] { display: flex; }
+@media (max-width: 760px) { dialog.story { width: 100vw; max-width: 100vw; height: 100dvh; border-radius: 0; margin: 0; } }
+.skopf { padding: calc(12px + env(safe-area-inset-top)) 18px 0; }
+.sbar { display: flex; gap: 5px; } .sbar i { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-3); } .sbar i.an { background: var(--ink); }
+.szeile { display: flex; justify-content: space-between; align-items: center; color: var(--ink-3); font-size: var(--f-s); }
+.szeile .x { width: 44px; height: 44px; margin-right: -12px; }
+.skarte { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 26px 20px; margin: 4px 14px; border-radius: 26px; overflow-y: auto; animation: reinR .28s ease-out; font-size: 17px; line-height: 1.5; }
+.skarte.s0 { background: var(--haus-soft); } .skarte.s1 { background: var(--surface-2); } .skarte.s2 { background: var(--accent-soft); } .skarte.s3 { background: var(--haus-soft); } .skarte.s4 { background: var(--surface); }
+.sfrage { font-size: 18px; margin: 0; color: var(--ink-2); }
+.sgross { font-size: 46px; font-weight: 750; letter-spacing: -.035em; line-height: 1.1; margin: 4px 0 18px; font-variant-numeric: tabular-nums; }
+.sgross.klein { font-size: 32px; margin-bottom: 4px; }
+.ssaeulen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 6px 0 12px; }
+.ssaeulen div { display: flex; flex-direction: column; justify-content: flex-end; height: 170px; text-align: center; color: var(--ink-2); font-size: 14px; gap: 6px; }
+.ssaeulen i { display: block; border-radius: 12px 12px 4px 4px; background: color-mix(in srgb, var(--haus) 55%, transparent); transform-origin: bottom; animation: hoch .7s cubic-bezier(.2,.8,.2,1) both; } .ssaeulen i.top { background: var(--haus); }
+@keyframes hoch { from { transform: scaleY(0); } }
+.sbalken { display: grid; gap: 14px; margin-bottom: 12px; } .sbalken > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 15px; } .sbalken > div > div { grid-column: 1 / -1; grid-row: 2; height: 16px; border-radius: 6px; background: var(--surface-3); overflow: hidden; } .sbalken i { display: block; height: 100%; border-radius: 6px; animation: wachsen .7s cubic-bezier(.2,.8,.2,1) both; transform-origin: left; }
+.sliste { padding-left: 20px; margin: 0; } .sliste li { margin: 8px 0; }
+.sfuss { display: flex; justify-content: space-between; gap: 10px; padding: 12px 18px calc(16px + env(safe-area-inset-bottom)); }
+.sfuss .btn { min-width: 120px; justify-content: center; min-height: 48px; }
+
+.konfetti { position: fixed; inset: 0; pointer-events: none; z-index: 90; overflow: hidden; }
+.konfetti i { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 2px; animation: konfetti 2s var(--d) cubic-bezier(.3,.2,.6,1) both; }
+@keyframes konfetti { to { transform: translate(var(--x), 102vh) rotate(var(--r)); opacity: .2; } }
+
+/* Planen */
+.planliste { padding-bottom: 6px; }
+.planzeile { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 8px 0; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.planzeile + .planzeile { border-top: 1px solid var(--line); }
+.planzeile > i { flex: none; width: 42px; height: 42px; border-radius: 13px; background: var(--surface-2); display: grid; place-items: center; }
+.planzeile svg { width: 22px; height: 22px; color: var(--ink-2); }
+.planzeile b { display: block; font-weight: 600; } .planzeile small { color: var(--ink-3); font-size: var(--f-s); }
+@media (min-width: 900px) { .planliste, body[data-ansicht="planen"] .mehr.card { max-width: 760px; } }
+
+/* Ruhigere Bereiche: Erklärungen erst im geöffneten Zustand, Ergebnis und Angaben in einer Karte */
+details.mehr:not([open]) > summary .infoknopf { display: none; }
+.gw { color: var(--ink); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.teiltext { display: flex; gap: 10px; align-items: flex-start; } .teiltext p { flex: 1; margin-top: 0; }
+summary .qbar { display: block; height: 6px; margin-top: 8px; width: min(240px, 60vw); }
+details.lpstufe > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0; padding: 10px 0; color: var(--ink); border-bottom: 1px solid var(--line); }
+details.lpstufe > summary::-webkit-details-marker { display: none; }
+details.lpstufe > summary span { display: flex; flex-direction: column; } details.lpstufe small { color: var(--ink-3); font-size: 12.5px; }
+details.lpstufe p { margin: 8px 0 12px; }
+@media (max-width: 760px) { .card.hero .gross small { display: block; line-height: 1.35; margin-top: 2px; letter-spacing: 0; } }
+@media (max-width: 760px) { .toast { left: 12px; right: 12px; width: fit-content; margin: 0 auto; transform: none; max-width: none; } }
