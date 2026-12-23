@@ -118,3 +118,8 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **Heute → „Als Nächstes“:** die nächsten drei Ausführungen und der tiefste voraussichtliche Kontostand der nächsten 40 Tage. Das Blatt dahinter zeigt den Verlauf und alle Bewegungen (Daueraufträge fest, übrige aus früheren Buchungen geschätzt; ohne KV-Restzahlung, Patientenhonorare, Steuer-Vorauszahlung und Umbuchung).
 - **Abgleich beim Import:** Meldung, wenn eine Ausführung fehlt oder der Betrag nicht stimmt (Fenster: 2 Tage vor bis 6 Tage nach dem Termin). Genau passende Buchungen übernehmen die Kategorie des Dauerauftrags.
 - **Geplante Änderungen** erscheinen rechtzeitig als To-do.
+
+## 2.2.0 – Erkannte Abbuchungen
+- Lastschriften mit mindestens drei gleichmäßigen Buchungen (monatlich, viertel- oder halbjährlich, jährlich) stehen im Blatt „Geschäftskonto“ neben den Daueraufträgen: Betrag, nächster Termin, letzte Abbuchungen. Hinterlegte Daueraufträge haben Vorrang.
+- Gekündigte lassen sich aus der Vorschau nehmen und wieder einplanen.
+- „Als Nächstes“ zeigt Abgänge ab 100 € einzeln und fasst kleinere zusammen.

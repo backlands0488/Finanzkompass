@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '2.2.0';
+  var APP_VERSION = '2.2.1';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -1702,7 +1702,7 @@
     var H = D.heute;
     if (!H.dauer.length && (H.dauerAus || !abbuchungen().length)) return H.dauerAus ? '' : '<div class="card breit"><div class="frage">Daueraufträge</div><p class="satz">Hinterlege sie einmal, dann siehst du, was als Nächstes abgeht und ob das Geld reicht.</p><div class="btns"><button class="btn" data-act="h-blatt" data-k="dauer">Hinterlegen</button><button class="btn" data-act="dauer-aus">Nicht nötig</button></div></div>';
     var N = dauerNaechste(4), K = kontoLage(), t = K.v.tief, h = '<div class="card breit tippbar h-dauer" data-act="h-blatt" data-k="dauer" role="button" tabindex="0" aria-label="Daueraufträge und Kontostand im Detail"><div class="frage">Als Nächstes vom Geschäftskonto</div>' + N.gross.map(function (x) { return dauerZeile(x); }).join('') + (N.n ? '<div class="dzeile geschaetzt"><span class="dtag">bis ' + tagKurz(N.ende) + '</span><span>' + N.n + (N.n === 1 ? ' kleinere Abbuchung' : ' kleinere Abbuchungen') + '</span><b>−' + eur(-N.klein) + '</b></div>' : '');
-    h += '<p class="dfuss' + (K.an && K.alt <= 35 && t.saldo < 0 ? ' warnt' : '') + '">' + (!K.an ? 'Für die Vorschau fehlt noch der Kontostand.' : K.alt > 35 ? 'Dein Kontostand ist ' + K.alt + ' Tage alt. Tippe ihn neu ein, dann rechnet die App voraus.' : t.saldo < 0 ? 'Am ' + tagKurz(t.am) + ' fehlen voraussichtlich <b>' + eur(-t.saldo) + '</b>.' : '<span class="haken">✓</span> Es reicht: tiefster Stand ≈ <b>' + eur(Math.round(t.saldo / 100) * 100) + '</b> am ' + tagKurz(t.am)) + '</p>';
+    h += '<p class="dfuss' + (K.an && K.alt <= 35 && t.saldo < 0 ? ' warnt' : '') + '">' + (!K.an ? 'Für die Vorschau fehlt noch der Kontostand.' : K.alt > 35 ? 'Dein Kontostand ist ' + K.alt + ' Tage alt. Tippe ihn neu ein, dann rechnet die App voraus.' : t.saldo < 0 ? 'Am ' + tagKurz(t.am) + ' fehlen voraussichtlich <b>' + eur(-t.saldo) + '</b>.' : '<span class="haken">✓</span> Es reicht: tiefster Stand ≈ <b>' + eur(Math.round(t.saldo / 100) * 100) + '</b> am ' + tagKurz(t.am)) + '</p>' + (H.dauer.length ? '' : '<p class="muted small">Deine Daueraufträge sind noch nicht hinterlegt. Tippe hier, um sie einzutragen.</p>');
     return h + '</div>';
   }
   function kontoKurve(K) {
@@ -1734,7 +1734,7 @@
     var n = stromTermine(s, isoHeute(), Heute.plusTage(isoHeute(), 400))[0];
     return '<p class="satz gr"><b>' + esc(s.name) + '</b><br>' + betragText(-s.typisch) + ' ' + s.rhythmus + (n ? ', nächste um den ' + tagKurz(n.am) : '') + '</p><p class="muted small">' + esc(katName(s.kat)) + (s.notiz && /Beitrag/.test(s.notiz) ? ' · ' + esc(s.notiz) : '') + '</p>' +
       '<h3>Bisher abgebucht</h3><div class="zliste">' + s.ereignisse.slice(-6).reverse().map(function (e) { return '<div class="zrow"><span>' + datumDE(e.datum) + '</span><b>' + betragText(-e.betrag) + '</b></div>'; }).join('') + '</div>' +
-      '<p class="muted small">Fehlt eine Abbuchung oder weicht sie deutlich ab, meldet es die App nach dem Import (ab ' + eur(nz(D.heute.schwelleE) || 50) + ').</p>' +
+      '<p class="muted small">' + (-s.typisch >= (nz(D.heute.schwelleE) || 50) ? 'Fehlt eine Abbuchung oder weicht sie deutlich ab, meldet es die App nach dem Import.' : 'Fehlt sie, meldet die App das nicht: Gemeldet wird erst ab ' + eur(nz(D.heute.schwelleE) || 50) + ' (Einstellungen → Heute-Seite).') + '</p>' +
       '<div class="btns"><button class="btn primary" data-act="h-blatt" data-k="dauer">Fertig</button><button class="btn" data-act="abb-weg" data-k="' + esc(ui.abbKey) + '">Gekündigt – nicht mehr einplanen</button></div>';
   }
   function dauerForm() {
