@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '2.3.0';
+  var APP_VERSION = '2.4.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -40,14 +40,14 @@
   };
   var F0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   var F2 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
-  function eur(x, d) { return (d ? F2 : F0).format(Math.abs(x) < 0.005 ? 0 : (x || 0)); }
+  function eur(x, d) { return (d ? F2 : F0).format(Math.abs(x) < (d ? 0.005 : 0.5) ? 0 : (x || 0)).replace('-', '−'); }
   function pct(x, d) { return ((x || 0) * 100).toLocaleString('de-DE', { maximumFractionDigits: d == null ? 1 : d }) + ' %'; }
   function nz(v) { var n = Number(v); return isFinite(n) ? n : 0; }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
   function isoHeute() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function datumDE(iso) { if (!iso) return ''; var p = iso.split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
-  function tagImJahr(d) { var s = new Date(d.getFullYear(), 0, 1); return Math.floor((d - s) / 864e5) + 1; }
+  function tagImJahr(d) { return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 1)) / 864e5) + 1; }
   function tageImJahr(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365; }
   var MONATE = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
@@ -140,7 +140,7 @@
   function heuteStandard() {
     return { start: isoHeute(), konto: { wert: 0, am: '' }, tagesgeld: { wert: 0, am: '' }, puffer: 0, steuerRate: 0, nachzahlung: '',
       schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], dauer: [], dauerAus: false, abbuchungAus: {},
-      erreicht: [], vorschlagWeg: {}, geldmarktAm: '', aktien: { wert: 0, am: '' } };
+      erreicht: [], vorschlagWeg: {}, geldmarktAm: '', aktien: { wert: 0, am: '' }, schaetz: { nr: 0, tipp: null, bis: '' } };
   }
   function ekStandard() {
     return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
@@ -197,7 +197,14 @@
         extra: { kvpv: 0, pvw: 0, sonstige: 0 }
       };
     }
-    return D.steuer[y];
+    var S = D.steuer[y];
+    if (!S.lohn) S.lohn = Object.assign({}, LOHN0);
+    if (!S.vz) S.vz = { est: 0, soli: 0, kist: 0 };
+    if (!S.extra) S.extra = { kvpv: 0, pvw: 0, sonstige: 0 };
+    if (!S.partner) S.partner = {};
+    if (!S.partner.lohn) S.partner.lohn = Object.assign({}, LOHN0);
+    if (!S.partner.vorsorge) S.partner.vorsorge = { pvw: 0, kvBasis: 0, pvBasis: 0, sonstige: 0 };
+    return S;
   }
 
   var speicherTimer = null, speicherStand = 0;   // zählt jedes Speichern, damit Zwischenspeicher verfallen
@@ -273,7 +280,8 @@
   function dateiLesen(handle) {
     return handle.getFile().then(function (f) { return f.text(); }).then(function (t) {
       if (!t.trim()) return null;
-      return migrate(JSON.parse(t));
+      var roh = JSON.parse(t); if (!roh || !Array.isArray(roh.buchungen) || !roh.meta) throw new Error('keine Finanzkompass-Datei');
+      return migrate(roh);
     });
   }
   function dateiVerbinden(neu) {
@@ -345,6 +353,10 @@
     return k / nd * monate / 12;
   }
 
+  function letzterMonatsbeitrag(kat, jahr) {
+    var m = {}; D.buchungen.forEach(function (b) { if (b.kat === kat && +b.datum.slice(0, 4) === jahr) m[b.datum.slice(0, 7)] = (m[b.datum.slice(0, 7)] || 0) + b.betrag; });
+    var k = Object.keys(m).sort().slice(-3); return k.length < 3 ? 0 : Heute.median(k.map(function (x) { return m[x]; }));
+  }
   function auswertung(Y) {
     var heute = new Date(), curY = heute.getFullYear();
     var ist = {}, mon = [], stichtag = null, unkat = 0, kistKalender = 0;
@@ -367,23 +379,41 @@
     var t, ref = null;
     if (Y < curY) t = 1;
     else if (Y > curY) t = 0;
-    else { ref = stichtag ? new Date(stichtag + 'T12:00:00') : heute; t = tagImJahr(ref) / tageImJahr(Y); }
+    else { ref = stichtag ? new Date(stichtag + 'T12:00:00') : heute; t = stichtag ? tagImJahr(ref) / tageImJahr(Y) : 0; }
+    // Vorjahr als Anhalt: Zu Jahresbeginn sagt die reine Hochrechnung fast nichts (eine Januarmiete wäre das 25-Fache)
+    var vj = null, vjBis = {}, vjJahr = Y - 1;
+    if (t < 1) { while (vjJahr >= curY && !hatJahr(vjJahr)) vjJahr--; if (hatJahr(vjJahr)) vj = auswertung(vjJahr).prog; }
+    if (vj && stichtag) { var grenze = vjJahr + stichtag.slice(4); D.buchungen.forEach(function (b) { if (b.kat && jahrVon(b) === vjJahr && b.datum <= grenze) vjBis[b.kat] = (vjBis[b.kat] || 0) + b.betrag; }); }
     var restWochen = Y === curY ? Math.max(0, (tageImJahr(Y) - tagImJahr(ref || heute)) / 7) : (Y > curY ? 52 : 0);
 
     var H = D.hochrechnung, man = (H.manuell && H.manuell[Y]) || {};
     var vorz = function (k) { var g = gruppe(k); return g === 'praxis_ein' ? 1 : -1; };
     var restSitzung = function (sitz, hon) { return Math.max(0, restWochen - nz(H.urlaubRest)) * nz(sitz) * nz(hon); };
-    function jw(k) {
+    function jw(k, nurAuto) {
       var v = ist[k] || 0;
-      if (t >= 1) return v;
+      if (t >= 1 || gruppe(k) === 'praxis_inv') return nurAuto || t >= 1 || H.methode !== 'manuell' ? v : jwManuell(k, v);
+      if (!nurAuto) { var m = jwManuell(k, null); if (m !== null) return m; }
+      var linear = t < 0.04 ? null : v / t;
+      if (vj) {
+        var rest = (vj[k] || 0) - (vjBis[k] || 0);
+        // Pflichtbeiträge: zuletzt gezahlter Monatsbeitrag statt Vorjahressumme (im Vorjahr lief vielleicht erst später einer)
+        if (k === 'kvpv' || k === 'pvw') { var mb = letzterMonatsbeitrag(k, vjJahr); if (mb) rest = mb * 12 * (1 - t); }
+        var neu = beitragFuerJahr(k, rest / (1 - t), vjJahr, Y); if (neu !== null) rest = neu * (1 - t);
+        if (rest * vorz(k) < 0) rest = 0;
+        var w = linear === null ? 0 : t * t; // Gewicht der eigenen Hochrechnung wächst übers Jahr; so bleibt der Quartalsrhythmus der KV erhalten
+        return v + (1 - w) * rest + w * ((linear || 0) - v);
+      }
+      return linear === null ? v : linear;
+    }
+    function jwManuell(k, sonst) {
+      var v = ist[k] || 0;
       if (H.methode === 'manuell' && man[k] !== undefined && man[k] !== '' && man[k] !== null) return nz(man[k]) * vorz(k);
       if (H.methode === 'sitzungen' && k === 'kvn') return v + restSitzung(H.kvnSitz, H.kvnHon);
       if (H.methode === 'sitzungen' && k === 'privat') return v + restSitzung(H.privSitz, H.privHon);
-      if (t < 0.04) return v;
-      return v / t;
+      return sonst;
     }
-    var prog = {};
-    KAT.forEach(function (k) { prog[k.id] = jw(k.id); });
+    var prog = {}, auto = {};
+    KAT.forEach(function (k) { prog[k.id] = jw(k.id); auto[k.id] = jw(k.id, true); });
 
     function summe(obj, g) { return katsIn(g).reduce(function (s, k) { return s + (obj[k.id] || 0); }, 0); }
     var afa = D.anlagen.reduce(function (s, a) { return s + afaFuer(a, Y); }, 0);
@@ -455,7 +485,7 @@
     var monateRest = Y === curY ? Math.max(1, 11 - (ref || heute).getMonth()) : (Y > curY ? 12 : 1);
 
     return {
-      Y: Y, t: t, stichtag: stichtag, unkat: unkat, mon: mon, ist: ist, prog: prog,
+      Y: Y, t: t, vorjahr: vj ? vjJahr : 0, auto: auto, stichtag: stichtag, unkat: unkat, mon: mon, ist: ist, prog: prog,
       I: I, P: P, afa: afa, pausch: pausch, vorsorgeJahr: vorsorgeJahr,
       bezahlt: bezahlt, vzPlan: vzPlan, vzOffen: vzOffen, kistGezahlt: kistGezahlt,
       R: R, eingabe: eingabe, lohnNetto: lohnNetto, partnerNetto: partnerNetto, verfuegbar: verfuegbar,
@@ -697,7 +727,7 @@
     $('#tabs').innerHTML = HAUPT.map(function (id) { return navKnopf(id, id === 'planen' && !haupt && ui.tab !== 'daten' ? ' class="unter"' : ''); }).join('') +
       '<div class="nav-trenner nur-breit"></div>' + vis.map(function (id) { return navKnopf(id, ' class="nur-breit"'); }).join('') +
       '<div class="nav-trenner nur-breit"></div>' + navKnopf('daten', ' class="nur-breit"');
-    document.body.dataset.ansicht = ui.tab;
+    document.body.dataset.ansicht = ui.tab; document.body.dataset.farbe = BEREICH_FARBE[ui.tab] || 'konto';
   }
 
   // Anpassen-Listen (Bereiche und Übersichtskarten): verschieben ↑↓, ein-/ausblenden
@@ -830,7 +860,7 @@
   function kopfHoehe() { var t = $('.topbar'); if (t) document.documentElement.style.setProperty('--kopf', t.offsetHeight + 'px'); }
   // Leiste ohne Neuaufbau an die aktuelle Seite anpassen
   function navSync() {
-    document.body.dataset.ansicht = ui.tab;
+    document.body.dataset.ansicht = ui.tab; document.body.dataset.farbe = BEREICH_FARBE[ui.tab] || 'konto';
     $$('#tabs [data-tab]').forEach(function (b) { if (b.dataset.tab === ui.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   function zuSeite(k) {
@@ -933,6 +963,7 @@
     var x = function (i) { return jahre.length === 1 ? (pl + W - pr) / 2 : pl + (W - pl - pr) * i / (jahre.length - 1); };
     var y = function (v) { return pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo)); };
     var farben = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)'];
+    farben = serien.map(function (se, n) { return se.f || farben[n]; });
     var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Verfügbar pro Monat je Szenario">';
     for (var v = lo; v <= hi + 1e-6; v += step) {
       s += '<line class="gridline" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v) + '" y2="' + y(v) + '"/>';
@@ -1067,6 +1098,7 @@
   function karteBlatt(k) {
     var dlg = $('#dlg'); dlg.className = 'blatt'; dlg.onclose = function () { delete dlg.dataset.blatt; };
     dlg.dataset.blatt = k;
+    dlg.dataset.farbe = { steuer: 'steuer', 'h-steuer': 'steuer', 'h-ek': 'haus', 'h-umb': 'haus', 'h-dauer': 'konto', 'h-dauer1': 'konto', 'h-abb': 'konto', 'h-stand': 'konto', 'h-abw': 'abw', 'h-meilen': 'praxis', 'h-ms': 'praxis' }[k] || 'geld';
     dlg.innerHTML = '<div class="blattgriff"></div><div class="dhead"><h2>' + BLATT_TITEL[k] + (k.indexOf('h-') === 0 ? '' : ' ' + ui.jahr) + '</h2><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div><div class="dbody" id="blatt-body">' + karteBlattInhalt(k) + '</div>';
     if (!dlg.open) dlg.showModal();
   }
@@ -1324,7 +1356,7 @@
     var h = '<div class="frage">Fixkosten</div><div class="gross mittel">' + eur(gesamt) + ' <small>pro Monat</small></div>' +
       '<p class="satz">' + (hon ? 'Dafür brauchst du etwa <b>' + Math.ceil(gesamt / hon) + ' Sitzungen</b> im Monat. ' : '') +
       '<span class="muted">Praxis ' + eur(sum(praxis)) + ' · Vorsorge &amp; Versicherungen ' + eur(sum(vors)) + '</span></p>';
-    var zeile = function (x) { return '<div class="fixrow"><span><b>' + esc(x.name) + '</b><small>' + esc(katName(x.kat)) + ' · ' + x.rhythmus + '</small></span><em>' + eur(-x.proMonat) + '</em></div>'; };
+    var zeile = function (x) { return '<div class="fixrow"><span><b>' + esc(kurzName(x.name)) + '</b><small>' + esc(katName(x.kat)) + ' · ' + x.rhythmus + '</small></span><em>' + eur(-x.proMonat) + '</em></div>'; };
     h += '<div class="fixliste">' + w.slice(0, 5).map(zeile).join('') + '</div>';
     if (w.length > 5) h += '<details class="weitere"><summary>' + (w.length - 5) + ' weitere</summary><div class="fixliste">' + w.slice(5).map(zeile).join('') + '</div></details>';
     h += '<p class="muted small">Automatisch erkannt aus wiederkehrenden Zahlungen, auf den Monat umgerechnet. Jährliche Beiträge erkennt die App erst nach zwei Jahren.</p>';
@@ -1365,7 +1397,7 @@
     var tage = function (iso) { var n = Math.round((new Date(iso + 'T12:00:00') - new Date(jetzt + 'T12:00:00')) / 864e5); return n <= 0 ? 'heute' : n === 1 ? 'morgen' : 'in ' + n + ' Tagen'; };
     var zeile = function (i) {
       var p = i.d.split('-');
-      return '<div class="termin ' + i.cls + '"><div class="tdatum"><b>' + +p[2] + '</b><span>' + MONATE[+p[1] - 1].toUpperCase() + '</span></div><div class="ttext"><b>' + esc(i.t) + '</b><small>' + tage(i.d) + ' · ' + esc(i.s) + '</small></div>' +
+      return '<div class="termin ' + i.cls + '"><div class="tdatum"><b>' + +p[2] + '</b><span>' + MONATE[+p[1] - 1].toUpperCase() + '</span></div><div class="ttext"><b>' + esc(kurzName(i.t)) + '</b><small>' + tage(i.d) + ' · ' + esc(i.s) + '</small></div>' +
         (i.b !== null ? '<em class="' + (i.b > 0 ? 'pos' : '') + '">' + (i.b > 0 ? '+' : '') + eur(i.b) + '</em>' : '') + '</div>';
     };
     var ein = 0, aus = 0;
@@ -1428,7 +1460,7 @@
     var h = '<div class="khead"><div class="frage">' + (sicht === 'wohin' ? 'Wohin geht das Geld?' : 'Woher kommt das Geld?') + '</div>' +
       '<div class="seg klein"><button data-act="wohin" data-v="woher" aria-pressed="' + (sicht === 'woher') + '">Woher</button><button data-act="wohin" data-v="wohin" aria-pressed="' + (sicht === 'wohin') + '">Wohin</button></div></div>' +
       '<div class="hbalken">' + posten.map(function (p) {
-        return '<button class="hb" ' + (p.k ? 'data-act="zeige-kat" data-k="' + p.k + '"' : 'disabled') + '><span class="hbname">' + esc(p.n) + '</span><span class="hbbar"><i style="width:' + (p.w / max * 100).toFixed(1) + '%;background:' + (sicht === 'wohin' ? 'var(--teil-kosten)' : 'var(--teil-bleibt)') + '"></i></span><b>' + eur(p.w) + '</b><small>' + Math.round(p.w / summe * 100) + ' %</small></button>';
+        return '<button class="hb" ' + (p.k ? 'data-act="zeige-kat" data-k="' + p.k + '"' : 'disabled') + '><span class="hbname">' + esc(p.n) + '</span><span class="hbbar"><i style="width:' + (p.w / max * 100).toFixed(1) + '%;background:var(--c-' + (sicht !== 'wohin' ? 'geld' : p.k === 'g:steuer' ? 'steuer' : !p.k ? 'neutral' : gruppe(p.k) === 'vorsorge' ? 'vorsorge' : 'praxis') + ')"></i></span><b>' + eur(p.w) + '</b><small>' + Math.round(p.w / summe * 100) + ' %</small></button>';
       }).join('') + '</div><p class="muted small">Ist ' + A.Y + (A.t < 1 ? ' bis ' + datumDE(A.stichtag) : '') + ' · Tippen zeigt die Buchungen.</p>';
     return karte('wohin', h);
   }
@@ -1500,7 +1532,7 @@
         (hatFS ? '<button class="btn" data-act="datei-oeffnen">Vorhandene Datendatei öffnen</button>' : '<button class="btn" data-act="import-json">Datensicherung einlesen</button>') +
         '</div></div>';
     }
-    var stand = A.vergangen ? 'abgeschlossen' : A.zukunft ? 'Planjahr' : 'Stand ' + datumDE(A.stichtag).slice(0, 6);
+    var stand = A.vergangen ? 'abgeschlossen' : (A.zukunft ? 'Planjahr' : A.stichtag ? 'Stand ' + datumDE(A.stichtag).slice(0, 6) : 'noch keine Umsätze') + (A.vorjahr && A.t < 0.5 ? ' · geschätzt nach ' + A.vorjahr : '');
     h += '<div class="seitenkopf"><h1>Übersicht</h1><span>' + stand + '</span></div>';
     if (fileHandle && dateiStatus === 'erlaubnis') h += '<div class="note warn"><b>Dateizugriff erneut erlauben.</b> <a href="#" data-act="datei-erlauben">Erlauben</a></div>';
     if (A.R.avUeberHB > 0) h += '<div class="note bad"><b>Altersvorsorge über dem Höchstbetrag:</b> ' + eur(A.R.avUeberHB) + ' wirken steuerlich nicht.</div>';
@@ -1568,7 +1600,7 @@
   }
   function offeneAbweichungen() { return abweichungen().filter(function (a) { return !D.heute.gesehen[a.key]; }); }
   function abwText(a) {
-    var n = esc(a.name || 'Ohne Namen');
+    var n = esc(kurzName(a.name) || 'Ohne Namen');
     if (a.art === 'dauer-fehlt') return { t: n + ' wurde nicht ausgeführt', s: 'Dauerauftrag vom ' + tagKurz(a.datum) + ' · ' + eur(-a.sonst) };
     if (a.art === 'dauer-betrag') return { t: n + ': ' + eur(-a.ist) + ' statt ' + eur(-a.sonst), s: 'Dauerauftrag prüfen · ' + tagKurz(a.datum) };
     if (a.art === 'fehlt') return { t: n + (a.gut ? ' wurde nicht abgebucht' : ' fehlt'), s: 'erwartet um den ' + tagKurz(a.datum) + ' · sonst ' + eur(Math.abs(a.sonst)) };
@@ -1642,21 +1674,125 @@
   // Bilder, die sich füllen
   function glasBild(a) {
     a = Math.max(0, Math.min(1, a)); var y = 86 - 70 * a, x = 14 * (86 - y) / 80;
-    return '<svg class="bild" viewBox="0 0 120 96" role="img" aria-label="Glas zu ' + Math.round(a * 100) + ' Prozent gefüllt">' +
-      (a > 0.01 ? '<path class="wasser" d="M' + (38 - x * 0.62).toFixed(1) + ' ' + y.toFixed(1) + 'q11 -5 22 0t' + (22 + x * 1.24).toFixed(1) + ' 0L80 86H40Z"/>' : '') +
-      '<path class="kontur" d="M28 8L38 88H82L92 8"/>' + (a >= 0.995 ? '<path class="ok" d="M50 50l7 7 14-15"/>' : '') + '</svg>';
+    return '<svg class="bild" viewBox="0 0 120 100" role="img" aria-label="Glas zu ' + Math.round(a * 100) + ' Prozent gefüllt">' +
+      '<ellipse class="schatten" cx="60" cy="92" rx="34" ry="4"/><path class="glas" d="M28 8L38 88H82L92 8Z"/>' +
+      (a > 0.01 ? '<clipPath id="glasform"><path d="M29 8L39 87H81L91 8Z"/></clipPath><g clip-path="url(#glasform)"><g class="wasser"><path d="M' + (38 - x * 0.62).toFixed(1) + ' ' + y.toFixed(1) + 'q11 -5 22 0t' + (22 + x * 1.24).toFixed(1) + ' 0L80 86H40Z"/><path class="welle" d="M' + (40 - x * 0.62).toFixed(1) + ' ' + Math.min(84, y + 7).toFixed(1) + 'q10 -4 20 0t' + (22 + x * 1.24).toFixed(1) + ' 0V88H36Z"/></g></g>' : '') +
+      '<path class="kontur" d="M28 8L38 88H82L92 8"/><path class="glanz" d="M36 18L42 66"/>' + (a >= 0.995 ? '<path class="ok" d="M50 50l7 7 14-15"/>' : '') + '</svg>';
   }
+  // Haus und Garten: Fundament = Notreserve, Mauern = Eigenkapital; der Baum wächst mit jeder Umbuchung und geht mit den Jahreszeiten
   function hausBild(h) {
-    var s = '<svg class="bild haus" viewBox="0 0 120 96" role="img" aria-label="Fundament zu ' + Math.round(h.fundament * 100) + ' Prozent, Haus zu ' + Math.round(h.haus * 100) + ' Prozent gebaut">' +
-      '<path class="plan" d="M60 6L102 36H18Z M26 36V78H94V36"/><rect class="plan" x="18" y="80" width="84" height="10" rx="2"/>' +
-      '<rect class="fund" x="18" y="80" width="' + (84 * h.fundament).toFixed(1) + '" height="10" rx="2"/>';
+    var m = +isoHeute().slice(5, 7), jz = m === 12 || m <= 2 ? 'winter' : m <= 5 ? 'fruehling' : m <= 8 ? 'sommer' : 'herbst', u = Math.min(8, D.heute.umbuchungen.length), g = 7 + u * 1.5;
+    var s = '<svg class="bild haus ' + jz + '" viewBox="0 0 140 100" role="img" aria-label="Fundament zu ' + Math.round(h.fundament * 100) + ' Prozent, Haus zu ' + Math.round(h.haus * 100) + ' Prozent gebaut">' +
+      '<circle class="sonne" cx="122" cy="15" r="8"/><path class="boden" d="M0 92Q35 82 70 87T140 86V100H0Z"/>' +
+      '<path class="stamm" d="M119 90V' + (82 - g * 0.6).toFixed(1) + '"/><circle class="krone" cx="119" cy="' + (80 - g).toFixed(1) + '" r="' + g.toFixed(1) + '"/>' +
+      (h.haus * 15 >= 12.5 ? '' : '<path class="plan" d="M56 8L98 38H14Z M22 38V80H90V38"/>') + (h.fundament >= 1 ? '' : '<rect class="plan" x="14" y="82" width="84" height="9" rx="2"/>') +
+      (h.fundament > 0.004 ? '<rect class="fund" x="14" y="82" width="' + Math.max(3, 84 * h.fundament).toFixed(1) + '" height="9" rx="2"/>' : '');
     var n = Math.round(h.haus * 15); if (h.haus > 0 && !n) n = 1;
-    for (var i = 0; i < 12 && i < n; i++) { var r = Math.floor(i / 3), c = i % 3; s += '<rect class="stein" style="--i:' + i + '" x="' + (28 + c * 21.6) + '" y="' + (68 - r * 10) + '" width="19.6" height="8.4" rx="1.6"/>'; }
-    if (n > 12) s += '<path class="dach" d="M60 9L96 35H24Z"/>';
+    for (var i = 0; i < 12 && i < n; i++) { var r = Math.floor(i / 3), c = i % 3; s += '<rect class="stein" style="--i:' + i + '" x="' + (24 + c * 21.6) + '" y="' + (70 - r * 10) + '" width="19.6" height="8.4" rx="1.6"/>'; }
+    if (n >= 6) s += '<path class="tuer" d="M50 78.6V64a6 6 0 0 1 12 0v14.6Z"/>';
+    if (n >= 12) s += '<rect class="fenster" x="29" y="48" width="12" height="11" rx="1.5"/><rect class="fenster" x="71" y="48" width="12" height="11" rx="1.5"/>';
+    if (n > 12) s += '<path class="dach" d="M56 9L98 38H14Z"/>';
+    if (jz === 'winter') s += '<g class="schnee"><circle cx="12" cy="24" r="1.6"/><circle cx="30" cy="10" r="1.3"/><circle cx="104" cy="30" r="1.5"/><circle cx="88" cy="12" r="1.2"/><circle cx="133" cy="42" r="1.4"/></g>';
     return s + '</svg>';
   }
 
+  // ---------------------------------------------------------------- Kompass: fünf Fragen auf einen Blick
+  /* Stand je Bereich: 'ok' | 'los' (Handlung nötig) | 'tipp' (Anregung) | 'offen' (Angabe fehlt) */
+  var KICON = {
+    konto: '<path d="M3.5 7.5h17v11h-17zM3.5 11h17M7 15h4"/>', abw: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>', steuer: '<path d="M6 4l2 16h8l2-16M7 12h10"/>',
+    haus: '<path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9"/>', todo: '<path d="M4 7l2 2 3-3.5M4 15.5l2 2 3-3.5M12.5 8H20M12.5 16.5H20"/>'
+  };
+  function lageBereiche() {
+    var H = D.heute, heute = isoHeute(), K = kontoLage(), S = steuerLage(), E = ekLage(), ab = offeneAbweichungen().filter(function (a) { return !a.gut; }).length;
+    var td = todosFuer(Heute.quartal(heute)).filter(function (t) { return !t.ab && t.faellig; }), spaet = td.filter(function (t) { return t.faellig < heute; }).length, bald = td.filter(function (t) { return t.faellig >= heute && Heute.tageZwischen(heute, t.faellig) <= 7; });
+    return [
+      !K.an ? { st: 'offen', t: 'Kontostand fehlt' } : K.alt > 35 ? { st: 'offen', t: 'Kontostand ist ' + K.alt + ' Tage alt' } : K.v.tief.saldo < 0 ? { st: 'los', t: 'Am ' + tagKurz(K.v.tief.am) + ' fehlt Geld auf dem Konto', g: 1 } : { st: 'ok', t: 'Konto reicht' },
+      ab ? { st: 'los', t: ab === 1 ? 'Eine Buchung ist auffällig' : ab + ' Buchungen sind auffällig', g: 4 } : { st: 'ok', t: 'nichts Auffälliges' },
+      !S.an || !nz(H.steuerRate) ? { st: 'offen', t: 'Stand oder Rate der Rücklage fehlt' } : S.v.reicht ? { st: 'ok', t: 'Rücklage reicht' } : S.v.fehltAm ? { st: 'los', t: 'Die Steuerrücklage reicht noch nicht', g: 2 } : { st: 'tipp', t: 'Für die Nachzahlung fehlt noch etwas', g: 6 },
+      E.fenster ? { st: 'tipp', t: E.moeglich ? 'Du kannst jetzt umbuchen' : 'Zeit für die Umbuchung', g: 5 } : !E.haus.ok ? { st: 'offen', t: 'Stand im Geldmarkt-ETF fehlt' } : { st: 'ok', t: 'nächste Umbuchung ab ' + tagKurz(E.ab) },
+      spaet ? { st: 'los', t: spaet === 1 ? 'Ein To-do ist überfällig' : spaet + ' To-dos sind überfällig', g: 3 } : bald.length ? { st: 'tipp', t: bald[0].text + (bald[0].faellig === heute ? ' ist heute dran' : ' bis ' + tagKurz(bald[0].faellig)), g: 7 } : { st: 'ok', t: 'nichts Dringendes' }
+    ].map(function (x, i) { return Object.assign(x, [{ id: 'konto', n: 'Konto', k: 'dauer' }, { id: 'abw', n: 'Auffälliges', k: 'abw' }, { id: 'steuer', n: 'Steuer', k: 'steuer' }, { id: 'haus', n: 'Haus', k: 'ek' }, { id: 'todo', n: 'To-dos', k: '' }][i], { i: i }); });
+  }
+  function kompassKarte() {
+    var L = lageBereiche(), alt = Heute.tageZwischen(letzteBuchung(), isoHeute()), offen = L.filter(function (x) { return x.g; }).sort(function (a, b) { return a.g - b.g; }), top = offen[0];
+    var winkel = top ? 60 + top.i * 60 : 0, R = 62, P = function (w, r) { w = w * Math.PI / 180; return (80 + r * Math.sin(w)).toFixed(1) + ' ' + (80 - r * Math.cos(w)).toFixed(1); };
+    var s = '<svg viewBox="0 0 160 160" aria-hidden="true"><circle class="kinnen" cx="80" cy="80" r="50"/>';
+    L.forEach(function (x) { var m = 60 + x.i * 60, r = x === top ? R + 5 : R; s += '<path class="ksektor b-' + x.id + ' ' + x.st + '" d="M' + P(m - 27, r) + 'A' + r + ' ' + r + ' 0 0 1 ' + P(m + 27, r) + '"/>'; });
+    for (var i = 0; i < 24; i++) s += '<path class="kstrich" d="M' + P(i * 15, 46) + 'L' + P(i * 15, i % 6 ? 43 : 39) + '"/>';
+    s += '<path class="kstern' + (top ? '' : ' an') + '" d="M80 7l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><g class="knadel" style="--w:' + winkel + 'deg"><path class="n1" d="M80 38L88 80H72Z"/><path class="n2" d="M80 122L88 80H72Z"/><circle cx="80" cy="80" r="4"/></g></svg>';
+    var titel = top ? top.t : alt > 35 ? 'Zeit für neue Umsätze' : 'Alles im Lot', rest = offen.length - 1;
+    var unter = rest > 0 ? 'und noch ' + (rest === 1 ? 'eine Sache' : rest + ' Dinge') : '';
+    return '<section class="kompass"><div class="koben"><button class="krose" data-act="kompass" aria-label="Kompass drehen und etwas über deine Zahlen erfahren">' + s + '</button><div class="ktext"><h1>' + esc(titel) + '</h1>' + (unter ? '<p>' + unter + '</p>' : '') +
+      '<button class="hstand' + (alt > 35 ? ' alt' : '') + '" data-act="csv">Umsätze bis ' + tagKurz(letzteBuchung()) + '<br><u>aktualisieren</u></button></div></div><p class="kfakt" id="kfakt" aria-live="polite" hidden></p>' +
+      '<div class="kleiste">' + L.map(function (x) {
+        return '<button class="b-' + x.id + ' ' + x.st + '" data-act="' + (x.k ? 'h-blatt' : 'zu-todos') + '" data-k="' + x.k + '" aria-label="' + esc(x.n + ': ' + x.t) + '"><i><svg viewBox="0 0 24 24" aria-hidden="true">' + KICON[x.id] + '</svg>' + (x.st === 'ok' ? '<em class="kok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></em>' : '<em>' + (x.st === 'offen' ? '?' : '!') + '</em>') + '</i>' + x.n + '</button>';
+      }).join('') + '</div></section>';
+  }
+  // Antippen dreht die Nadel und zeigt der Reihe nach etwas Wissenswertes aus den eigenen Zahlen
+  function fakten() {
+    return merke('fakten', function () {
+      var l = monatsReihe().slice(-12), U = ueblich(), f = [], ein = U.ein, best = l.slice().sort(function (a, b) { return b.ein - a.ein; })[0], y = +isoHeute().slice(0, 4), A, hon = honorar();
+      if (l.length < 3 || !(ein > 0)) return ['Mit jedem Import kennt der Kompass deine Zahlen besser.'];
+      var ct = function (x) { return Math.round(x / ein * 100) + ' Cent'; };
+      f.push('Von jedem Euro gingen zuletzt ' + ct(U.steuer) + ' ans Finanzamt, ' + ct(U.praxis) + ' in die Praxis und ' + ct(U.vorsorge) + ' in die Vorsorge.');
+      f.push('Dein stärkster Monat war ' + monatName(best.monat) + ' mit ' + eur(best.ein) + '.');
+      f.push('Die Praxis kostet dich etwa ' + eur(U.praxis * 12 / 365) + ' am Tag, auch sonntags.');
+      if (hon) f.push('Die ersten ' + Math.ceil(U.praxis / hon) + ' Sitzungen im Monat decken deine Praxiskosten.');
+      if (!hatJahr(y)) y--; A = auswertung(y);
+      var bez = A.bezahlt.est + A.bezahlt.soli + A.bezahlt.kist; if (bez > 0) f.push('Für ' + y + ' hast du schon ' + eur(bez) + ' Steuern bezahlt.');
+      if (A.ist.kvn > 0 && A.I.ein > 0) f.push(Math.round(A.ist.kvn / A.I.ein * 100) + ' % deiner Praxiseinnahmen ' + y + ' kamen von der KV.');
+      if (D.heute.umbuchungen.length) f.push('Dein Baum ist mit ' + D.heute.umbuchungen.length + (D.heute.umbuchungen.length === 1 ? ' Umbuchung' : ' Umbuchungen') + ' gewachsen.');
+      return f;
+    });
+  }
+  function kompassDrehen() {
+    var n = $('.knadel'), k = $('#kfakt'), f = fakten(); if (!n || !k) return;
+    ui.dreh = (ui.dreh || 0) + 1; n.style.setProperty('--d', ui.dreh * 360 + 'deg');
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* ignorieren */ } }
+    ui.fakt = ui.fakt === undefined ? 0 : (ui.fakt + 1) % f.length; k.textContent = f[ui.fakt]; k.hidden = false; k.classList.remove('neu'); void k.offsetWidth; k.classList.add('neu');
+  }
+
+  // ---------------------------------------------------------------- Schätzfrage: erst vermuten, dann nachsehen
+  // Wer vorher schätzt, behält Zahlen besser (Kim, Reinecke & Hullman, CHI 2017). Keine Punkte, keine Serien.
+  function schaetzFragen() {
+    var l = monatsReihe(), M = l[l.length - 1], U = ueblich(), hon = honorar(), f = [], mn, jahr = +isoHeute().slice(0, 4);
+    if (l.length < 3) return f;
+    mn = monatName(M.monat);
+    f.push({ f: 'Wie viel hat dich die Praxis im ' + mn + ' gekostet?', w: M.praxis, b: 'praxis', s: 'Üblich sind ' + eur(U.praxis) + ' im Monat.' });
+    if (U.ein > 0) f.push({ f: 'Wie viele Cent von jedem Euro hast du zuletzt ans Finanzamt überwiesen?', w: U.steuer / U.ein * 100, b: 'steuer', e: 'ct', s: 'Durchschnitt aus ' + U.n + ' abgeschlossenen Monaten. Nachzahlungen kommen später dazu.' });
+    f.push({ f: 'Wie viel kam im ' + mn + ' herein?', w: M.ein, b: 'geld', s: 'Üblich sind ' + eur(U.ein) + ' im Monat.' });
+    if (hon) f.push({ f: 'Wie viele Sitzungen im Monat decken deine Praxiskosten?', w: Math.ceil(U.praxis / hon), b: 'konto', e: 'n', s: 'Gerechnet mit ' + eur(hon) + ' je Sitzung.' });
+    f.push({ f: 'Wie viel geht im Monat in deine Vorsorge?', w: U.vorsorge, b: 'vorsorge', s: 'Krankenversicherung, Versorgungswerk und Versicherungen, im Durchschnitt.' });
+    var best = l.slice(-12).sort(function (a, b) { return b.ein - a.ein; })[0];
+    f.push({ f: 'Wie viel kam in deinem stärksten Monat herein?', w: best.ein, b: 'geld', s: 'Das war ' + monatName(best.monat, true) + '.' });
+    if (!hatJahr(jahr)) jahr--;
+    var A = auswertung(jahr); if (A.P.gewinn > 0) f.push({ f: 'Wie viel bleibt dir ' + jahr + ' im Monat nach Steuern und Vorsorge?', w: Math.max(0, A.verfuegbar / 12), b: 'todo', s: 'Laut Hochrechnung.' });
+    return f.filter(function (x) { return x.w > 0; });
+  }
+  function schaetzWert(q, w) { return q.e === 'ct' ? Math.round(w) + ' Cent' : q.e === 'n' ? Math.round(w) + '' : eur(w); }
+  function karteSchaetz() {
+    var Z = D.heute.schaetz, l = merke('schaetz', schaetzFragen); if (!l.length) return '';
+    if (Z.tipp !== null && Z.bis && isoHeute() > Z.bis) { Z = { nr: nz(Z.nr) + 1, tipp: null, bis: '' }; }
+    var q = l[nz(Z.nr) % l.length], saat = (nz(Z.nr) * 37 + Math.round(q.w)) % 100 / 100, roh = q.w * (1.35 + saat * 1.3), p = Math.pow(10, Math.floor(Math.log10(roh))), max = q.e === 'ct' ? 100 : Math.ceil(roh / p * 2) / 2 * p, step = q.e ? 1 : Math.max(1, Math.pow(10, Math.floor(Math.log10(max / 20))));
+    var h = '<div class="card breit h-schaetz b-' + q.b + '"><div class="frage">Schätz mal</div><p class="squest">' + q.f + '</p>';
+    if (Z.tipp === null) {
+      var v = ui.schaetzTipp === null || ui.schaetzTipp === undefined ? Math.round(max / 2 / step) * step : ui.schaetzTipp;
+      return h + '<output id="schaetz-aus">' + schaetzWert(q, v) + '</output><input type="range" id="schaetz" min="0" max="' + max + '" step="' + step + '" value="' + v + '" data-e="' + (q.e || '') + '" aria-label="Deine Schätzung"><div class="btns"><button class="btn primary" data-act="schaetz-ok">Nachsehen</button></div></div>';
+    }
+    var d = Math.abs(Z.tipp - q.w) / q.w, x = function (w) { return Math.min(100, w / max * 100).toFixed(1) + '%'; };
+    return h + '<p class="sloes"><b>' + schaetzWert(q, q.w) + '</b> ' + (d <= 0.1 ? 'Volltreffer!' : d <= 0.25 ? 'Nah dran.' : Z.tipp > q.w ? 'Weniger, als du dachtest.' : 'Mehr, als du dachtest.') + '</p>' +
+      '<div class="sbahn" role="img" aria-label="Geschätzt ' + schaetzWert(q, Z.tipp) + ', tatsächlich ' + schaetzWert(q, q.w) + '"><i style="width:' + x(q.w) + '"></i><em style="left:' + x(Z.tipp) + '"></em></div><p class="muted small">Dein Strich lag bei ' + schaetzWert(q, Z.tipp) + '. ' + q.s + '</p><div class="btns"><button class="btn" data-act="schaetz-neu">Nächste Frage</button></div></div>';
+  }
+  function schaetzAufloesen() {
+    var e = $('#schaetz'); if (!e) return; var l = schaetzFragen(), Z = D.heute.schaetz;
+    if (Z.tipp !== null && Z.bis && isoHeute() > Z.bis) Z = { nr: nz(Z.nr) + 1 };
+    var q = l[nz(Z.nr) % l.length], t = +e.value;
+    D.heute.schaetz = { nr: nz(Z.nr), tipp: t, bis: Heute.plusTage(isoHeute(), 6) }; ui.schaetzTipp = null; save();
+    if (Math.abs(t - q.w) / q.w <= 0.1) konfetti();
+  }
+
   // ---------------------------------------------------------------- Daueraufträge
+  function kurzName(n) { return String(n || '').replace(/Psychotherapeutenversorgungswerk(\s*\(PVW\))?/i, 'Versorgungswerk'); }
   function betragText(x) { return Math.abs(x % 1) < 0.005 ? eur(x) : eur(x, 2); }
   // Erkannte Zahlungsreihen, die ein hinterlegter Dauerauftrag schon abdeckt
   function dauerDeckt(s) { return s.proMonat < 0 && D.heute.dauer.some(function (a) { return a.kat && a.kat === s.kat; }); }
@@ -1697,11 +1833,11 @@
     var klein = l.filter(function (x) { return x.betrag > -100 && !x.fest && x.am <= ende; });
     return { gross: gross, klein: klein.reduce(function (s, x) { return s + x.betrag; }, 0), n: klein.length, ende: ende };
   }
-  function dauerZeile(x, cls) { return '<div class="dzeile' + (cls || '') + '"><span class="dtag">' + tagKurz(x.am) + '</span><span>' + esc(x.name) + '</span><b' + (x.betrag > 0 ? ' class="pos"' : '') + '>' + (x.betrag > 0 ? '+' : '−') + eur(Math.abs(x.betrag)) + '</b></div>'; }
+  function dauerZeile(x, cls) { return '<div class="dzeile' + (cls || '') + '"><span class="dtag">' + tagKurz(x.am) + '</span><span>' + esc(kurzName(x.name)) + '</span><b' + (x.betrag > 0 ? ' class="pos"' : '') + '>' + (x.betrag > 0 ? '+' : '−') + eur(Math.abs(x.betrag)) + '</b></div>'; }
   function karteDauer() {
     var H = D.heute;
     if (!H.dauer.length && (H.dauerAus || !abbuchungen().length)) return H.dauerAus ? '' : '<div class="card breit"><div class="frage">Daueraufträge</div><p class="satz">Hinterlege sie einmal, dann siehst du, was als Nächstes abgeht und ob das Geld reicht.</p><div class="btns"><button class="btn" data-act="h-blatt" data-k="dauer">Hinterlegen</button><button class="btn" data-act="dauer-aus">Nicht nötig</button></div></div>';
-    var N = dauerNaechste(4), K = kontoLage(), t = K.v.tief, h = '<div class="card breit tippbar h-dauer" data-act="h-blatt" data-k="dauer" role="button" tabindex="0" aria-label="Daueraufträge und Kontostand im Detail"><div class="frage">Als Nächstes vom Geschäftskonto</div>' + N.gross.map(function (x) { return dauerZeile(x); }).join('') + (N.n ? '<div class="dzeile geschaetzt"><span class="dtag">bis ' + tagKurz(N.ende) + '</span><span>' + N.n + (N.n === 1 ? ' kleinere Abbuchung' : ' kleinere Abbuchungen') + '</span><b>−' + eur(-N.klein) + '</b></div>' : '');
+    var N = dauerNaechste(3), K = kontoLage(), t = K.v.tief, h = '<div class="card breit tippbar h-dauer b-konto" data-act="h-blatt" data-k="dauer" role="button" tabindex="0" aria-label="Daueraufträge und Kontostand im Detail"><div class="frage">Als Nächstes vom Geschäftskonto</div>' + N.gross.map(function (x) { return dauerZeile(x); }).join('') + (N.n ? '<div class="dzeile geschaetzt"><span class="dtag">bis ' + tagKurz(N.ende) + '</span><span>' + N.n + (N.n === 1 ? ' kleinere Abbuchung' : ' kleinere Abbuchungen') + '</span><b>−' + eur(-N.klein) + '</b></div>' : '');
     h += '<p class="dfuss' + (K.an && K.alt <= 35 && t.saldo < 0 ? ' warnt' : '') + '">' + (!K.an ? 'Für die Vorschau fehlt noch der Kontostand.' : K.alt > 35 ? 'Dein Kontostand ist ' + K.alt + ' Tage alt. Tippe ihn neu ein, dann rechnet die App voraus.' : t.saldo < 0 ? 'Am ' + tagKurz(t.am) + ' fehlen voraussichtlich <b>' + eur(-t.saldo) + '</b>.' : '<span class="haken">✓</span> Es reicht: tiefster Stand ≈ <b>' + eur(Math.round(t.saldo / 100) * 100) + '</b> am ' + tagKurz(t.am)) + '</p>' + (H.dauer.length ? '' : '<p class="muted small">Deine Daueraufträge sind noch nicht hinterlegt. Tippe hier, um sie einzutragen.</p>');
     return h + '</div>';
   }
@@ -1724,7 +1860,7 @@
     if (!l.length && !weg.length) return '';
     var h = '<h3>Erkannte Abbuchungen · ' + eur(-l.reduce(function (x, s) { return x + s.typisch / s.schritt; }, 0)) + ' im Monat</h3><div class="dliste">' + l.map(function (s) {
       var n = stromTermine(s, heute, Heute.plusTage(heute, 400))[0];
-      return '<button class="planzeile" data-act="abb-auf" data-k="' + esc(abbuchungKey(s)) + '"><span style="flex:1"><b>' + esc(s.name) + '</b><small>' + (n ? 'nächste um den ' + tagKurz(n.am) : '') + (s.schritt > 1 ? ' · ' + s.rhythmus : '') + '</small></span><b>' + betragText(-s.typisch) + '</b></button>';
+      return '<button class="planzeile" data-act="abb-auf" data-k="' + esc(abbuchungKey(s)) + '"><span style="flex:1"><b>' + esc(kurzName(s.name)) + '</b><small>' + (n ? 'nächste um den ' + tagKurz(n.am) : '') + (s.schritt > 1 ? ' · ' + s.rhythmus : '') + '</small></span><b>' + betragText(-s.typisch) + '</b></button>';
     }).join('') + '</div>';
     if (weg.length) h += '<details class="mehr innen"><summary><span>Nicht eingeplant (' + weg.length + ')</span></summary><div class="mehrinhalt">' + weg.map(function (s) { return '<div class="abw weg"><div class="abwtext"><b>' + esc(s.name) + '</b><small>' + betragText(-s.typisch) + ' ' + s.rhythmus + '</small></div><button class="btn small" data-act="abb-an" data-k="' + esc(abbuchungKey(s)) + '">Einplanen</button></div>'; }).join('') + '</div></details>';
     return h + '<p class="muted small">Erkannt aus mindestens drei gleichmäßigen Buchungen. Mit jedem Import passt die App sie an.</p>';
@@ -1732,7 +1868,7 @@
   function blattAbbuchung() {
     var s = abbuchungenAlle().filter(function (x) { return abbuchungKey(x) === ui.abbKey; })[0]; if (!s) return blattDauer();
     var n = stromTermine(s, isoHeute(), Heute.plusTage(isoHeute(), 400))[0];
-    return '<p class="satz gr"><b>' + esc(s.name) + '</b><br>' + betragText(-s.typisch) + ' ' + s.rhythmus + (n ? ', nächste um den ' + tagKurz(n.am) : '') + '</p><p class="muted small">' + esc(katName(s.kat)) + (s.notiz && /Beitrag/.test(s.notiz) ? ' · ' + esc(s.notiz) : '') + '</p>' +
+    return '<p class="satz gr"><b>' + esc(kurzName(s.name)) + '</b><br>' + betragText(-s.typisch) + ' ' + s.rhythmus + (n ? ', nächste um den ' + tagKurz(n.am) : '') + '</p><p class="muted small">' + esc(katName(s.kat)) + (s.notiz && /Beitrag/.test(s.notiz) ? ' · ' + esc(s.notiz) : '') + '</p>' +
       '<h3>Bisher abgebucht</h3><div class="zliste">' + s.ereignisse.slice(-6).reverse().map(function (e) { return '<div class="zrow"><span>' + datumDE(e.datum) + '</span><b>' + betragText(-e.betrag) + '</b></div>'; }).join('') + '</div>' +
       '<p class="muted small">' + (-s.typisch >= (nz(D.heute.schwelleE) || 50) ? 'Fehlt eine Abbuchung oder weicht sie deutlich ab, meldet es die App nach dem Import.' : 'Fehlt sie, meldet die App das nicht: Gemeldet wird erst ab ' + eur(nz(D.heute.schwelleE) || 50) + ' (Einstellungen → Heute-Seite).') + '</p>' +
       '<div class="btns"><button class="btn primary" data-act="h-blatt" data-k="dauer">Fertig</button><button class="btn" data-act="abb-weg" data-k="' + esc(ui.abbKey) + '">Gekündigt – nicht mehr einplanen</button></div>';
@@ -1827,10 +1963,18 @@
       (t.faellig ? '<span class="todotag' + (spaet ? ' spaet' : bald ? ' bald' : '') + '">' + (spaet ? 'seit ' : '') + tagKurz(t.faellig) + '</span>' : '') + '</div>';
   }
   function todoFinden(id) { var r = null; [0, 1].forEach(function (n) { todosFuer(Heute.quartalPlus(Heute.quartal(isoHeute()), n)).forEach(function (t) { if (t.id === id) r = r || t; }); }); return r; }
+  // Weg durchs Quartal: eine Station je To-do, am Ende die Fahne
+  function todoWeg(l, n) {
+    var k = Math.min(l.length, 9), W = 320, x = function (i) { return 14 + i * (W - 44) / k; }, y = function (i) { return 24 + Math.sin(i * 1.25) * 11; }, da = Math.round(n / l.length * k), i;
+    var bahn = function (bis) { var d = 'M' + x(0) + ' ' + y(0).toFixed(1); for (var t = 0.1; t <= bis + 0.001; t += 0.1) d += 'L' + x(t).toFixed(1) + ' ' + y(t).toFixed(1); return d; };
+    var s = '<svg class="weg" viewBox="0 0 ' + W + ' 48" role="img" aria-label="' + n + ' von ' + l.length + ' erledigt"><path class="wbahn" d="' + bahn(k) + '"/>' + (da ? '<path class="wda" d="' + bahn(Math.min(k, da)) + '"/>' : '');
+    for (i = 0; i < k; i++) s += '<circle class="' + (i < da ? 'wan' : i === da ? 'wjetzt' : 'wzu') + '" cx="' + x(i).toFixed(1) + '" cy="' + y(i).toFixed(1) + '" r="' + (i === da ? 8 : 6.5) + '"/>' + (i < da ? '<path class="whaken" d="M' + (x(i) - 2.8).toFixed(1) + ' ' + y(i).toFixed(1) + 'l2 2.2 3.6-4"/>' : '');
+    return s + '<path class="wfahne' + (n === l.length ? ' an' : '') + '" d="M' + x(k).toFixed(1) + ' ' + (y(k) + 9).toFixed(1) + 'v-22h15l-4 5 4 5h-15"/></svg>';
+  }
   function karteTodos() {
     var cur = Heute.quartal(isoHeute()), next = Heute.quartalPlus(cur, 1), q = todoQuartal(), l = todosFuer(q), n = l.filter(function (t) { return t.ab; }).length;
-    var h = '<div class="card breit h-todos"><div class="khead"><div class="frage">To-dos im Quartal</div><div class="seg klein">' + [cur, next].map(function (x) { return '<button data-act="todo-q" data-q="' + x + '" aria-pressed="' + (x === q) + '">' + qName(x) + '</button>'; }).join('') + '</div></div>';
-    if (l.length) h += '<div class="todobar" role="img" aria-label="' + n + ' von ' + l.length + ' erledigt">' + l.map(function (t, i) { return '<i' + (i < n ? ' class="an"' : '') + '></i>'; }).join('') + '</div>';
+    var h = '<div class="card breit h-todos b-todo"><div class="khead"><div class="frage">To-dos im Quartal</div><div class="seg klein">' + [cur, next].map(function (x) { return '<button data-act="todo-q" data-q="' + x + '" aria-pressed="' + (x === q) + '">' + qName(x) + '</button>'; }).join('') + '</div></div>';
+    if (l.length) h += todoWeg(l, n);
     h += '<div class="todos">' + (l.length ? l.slice(0, 5).map(todoZeile).join('') : '<p class="muted small">Für ' + qName(q, true) + ' steht nichts an.</p>') + '</div>' +
       (l.length > 5 ? '<details class="weitere" data-auf="h-todos"' + (ui.offen['h-todos'] ? ' open' : '') + '><summary>' + (l.length - 5) + ' weitere</summary><div class="todos">' + l.slice(5).map(todoZeile).join('') + '</div></details>' : '');
     return h + '<form class="todoneu" data-form="todo"><textarea id="todo-text" rows="1" placeholder="z. B. 31.03. Antrag abschicken" aria-label="Neues To-do, gern mit Datum am Anfang"></textarea><button class="btn" type="submit" aria-label="To-do hinzufügen">+</button></form></div>';
@@ -1890,7 +2034,9 @@
     return l.filter(function (v) { return !D.heute.vorschlagWeg[v.k] && !D.heute.erreicht.some(function (e) { return e.k === v.k; }); });
   }
   function msStand(g) { var H = D.heute; return g === 'gm' && H.geldmarktAm ? nz(D.eigenkapital.kapital) : g === 'ae' && H.aktien.am ? nz(H.aktien.wert) : null; }
-  function msNaechste() { var da = {}; return msVorschlaege().filter(function (v) { if (da[v.g]) return false; da[v.g] = 1; return true; }); }
+  function msUeber(v) { var st = v.ziel ? msStand(v.g) : null; return st !== null && st >= v.ziel; }
+  // Je Gruppe das nächste offene Ziel; was der eingetragene Stand schon übersteigt, steht getrennt zum Eintragen bereit
+  function msNaechste() { var da = {}; return msVorschlaege().filter(function (v) { if (da[v.g] || msUeber(v)) return false; da[v.g] = 1; return true; }); }
 
   // ---------------------------------------------------------------- Seite
   function einrichten() { var H = D.heute; return !H.konto.am || !H.tagesgeld.am || !(nz(H.puffer) > 0) || !(nz(H.steuerRate) > 0); }
@@ -1902,10 +2048,8 @@
         (hatFS ? '<button class="btn" data-act="datei-oeffnen">Vorhandene Datendatei öffnen</button>' : '<button class="btn" data-act="import-json">Datensicherung einlesen</button>') + '</div></div>';
     }
     if (fileHandle && dateiStatus === 'erlaubnis') h += '<div class="note warn"><b>Dateizugriff erneut erlauben.</b> <a href="#" data-act="datei-erlauben">Erlauben</a></div>';
-    var ab = offeneAbweichungen(), schlecht = ab.filter(function (a) { return !a.gut; }).length, S = steuerLage(), ref = letzteBuchung(), alt = Heute.tageZwischen(ref, isoHeute()), leer = D.buchungen.filter(function (b) { return !b.kat; }).length;
-    var spaet = todosFuer(Heute.quartal(isoHeute())).filter(function (t) { return !t.ab && t.faellig && t.faellig < isoHeute(); }).length;
-    var titel = S.an && nz(D.heute.steuerRate) && S.v.fehltAm ? 'Steuer im Blick behalten' : spaet ? (spaet === 1 ? 'Ein To-do ist überfällig' : spaet + ' To-dos sind überfällig') : schlecht ? 'Ein kurzer Blick lohnt sich' : 'Alles im Lot';
-    h += '<div class="hkopf"><h1>' + titel + '</h1><button class="hstand' + (alt > 35 ? ' alt' : '') + '" data-act="csv">Umsätze bis ' + tagKurz(ref) + ' · <u>aktualisieren</u></button></div>';
+    var ab = offeneAbweichungen(), S = steuerLage(), leer = D.buchungen.filter(function (b) { return !b.kat; }).length;
+    h += kompassKarte();
     if (leer) h += '<button class="hzeile" data-act="ritual"><span>' + leer + (leer === 1 ? ' Buchung' : ' Buchungen') + ' noch ohne Kategorie</span><b>Zuordnen</b></button>';
     h += '<div class="antworten heute">';
     if (einrichten()) h += '<div class="card hero breit"><div class="frage">Einmal einrichten</div><p class="satz">Vier Zahlen, dann beantwortet die App Steuer und Eigenkapital für dich.</p><div class="btns"><button class="btn primary" data-act="h-blatt" data-k="stand">Los geht’s</button></div></div>';
@@ -1914,29 +2058,26 @@
     var mo = monatsReihe(), M = mo[mo.length - 1], U = ueblich();
     if (M) {
       var max = Math.max(M.ein, M.aus, U.ein, U.aus, 1), br = function (x) { return (Math.max(0, x) / max * 100).toFixed(1) + '%'; };
-      h += '<div class="card breit h-geld tippbar" data-act="h-blatt" data-k="monat" role="button" tabindex="0" aria-label="Einnahmen und Ausgaben im Detail"><div class="khead"><div class="frage">' + monatName(M.monat) + '</div><span class="rest ' + (M.rest < 0 ? 'neg' : '') + '">' + (M.rest < 0 ? '−' : '+') + eur(Math.abs(M.rest)) + '</span></div>' +
+      h += '<div class="card breit h-geld b-geld tippbar" data-act="h-blatt" data-k="monat" role="button" tabindex="0" aria-label="Einnahmen und Ausgaben im Detail"><div class="khead"><div class="frage">' + monatName(M.monat) + '</div><span class="rest ' + (M.rest < 0 ? 'neg' : '') + '">' + (M.rest < 0 ? '−' : '+') + eur(Math.abs(M.rest)) + '</span></div>' +
         '<div class="gz"><span>Rein</span><div class="gb"><i class="ein" style="width:' + br(M.ein) + '"></i><em style="left:' + br(U.ein) + '"></em></div><b>' + eur(M.ein) + '</b></div>' +
         '<div class="gz"><span>Raus</span><div class="gb"><i class="praxis" style="width:' + br(M.praxis) + '"></i><i class="steuer" style="width:' + br(M.steuer) + '"></i><i class="vorsorge" style="width:' + br(M.vorsorge) + '"></i><em style="left:' + br(U.aus) + '"></em></div><b>' + eur(M.aus) + '</b></div>' +
         '<div class="gleg"><span class="praxis">Praxis</span><span class="steuer">Steuer</span><span class="vorsorge">Vorsorge</span><span class="strich">üblich</span></div></div>';
     }
 
     // 2. Abweichungen
-    h += '<div class="card breit h-abw' + (ab.length ? '' : ' still') + '">';
-    if (!ab.length) h += '<p class="ruhe"><span class="haken">✓</span> Nichts Ungewöhnliches seit ' + (M ? '1. ' + MONATE[+M.monat.slice(5, 7) - 1] : 'dem Import') + '</p>';
-    else h += '<div class="frage">' + (ab.length === 1 ? 'Das ist anders als sonst' : ab.length + ' Dinge sind anders als sonst') + '</div>' + ab.slice(0, 2).map(abwZeile).join('') + (ab.length > 2 ? '<button class="mehrlink" data-act="h-blatt" data-k="abw">' + (ab.length - 2) + (ab.length === 3 ? ' weitere' : ' weitere') + ' ansehen</button>' : '');
-    h += '</div>';
+    if (ab.length) h += '<div class="card breit h-abw b-abw"><div class="frage">' + (ab.length === 1 ? 'Das ist anders als sonst' : ab.length + ' Dinge sind anders als sonst') + '</div>' + ab.slice(0, 2).map(abwZeile).join('') + (ab.length > 2 ? '<button class="mehrlink" data-act="h-blatt" data-k="abw">' + (ab.length - 2) + ' weitere ansehen</button>' : '') + '</div>';
 
     // 3. Steuer
-    var N = S.v.naechster, fuell = N ? N.vorhanden : 0, tj = Math.max(0, S.v.jetzt), nt = S.termine[0];
-    h += '<div class="card halb h-steuer tippbar" data-act="h-blatt" data-k="steuer" role="button" tabindex="0" aria-label="Steuerrücklage im Detail"><div class="frage">Steuer</div>' + glasBild(S.an && nt ? tj / nt.betrag : 0);
+    var tj = Math.max(0, S.v.jetzt), nt = S.termine[0];
+    h += '<div class="card halb h-steuer b-steuer tippbar" data-act="h-blatt" data-k="steuer" role="button" tabindex="0" aria-label="Steuerrücklage im Detail"><div class="frage">Steuer</div>' + glasBild(S.an && nt ? tj / nt.betrag : 0);
     if (!S.an) h += '<div class="kwert">Stand fehlt</div><div class="kzeile">Tagesgeld eintippen</div>';
     else if (!nt) h += '<div class="kwert">' + eur(tj) + '</div><div class="kzeile">keine Vorauszahlung eingetragen</div>';
     else h += '<div class="kwert">' + (!nz(D.heute.steuerRate) ? eur(tj) : S.v.reicht ? '<span class="haken">✓</span> reicht' : '+' + eur(Math.ceil(S.v.fehltMonat / 10) * 10)) + '</div><div class="kzeile">' + (S.v.reicht || !nz(D.heute.steuerRate) ? eur(tj) + ' von ' + eur(nt.betrag) + '<br>für den ' + tagKurz(nt.am) : S.v.fehltAm ? 'im Monat fehlen' : 'im Monat wären<br>auf der sicheren Seite') + '</div>';
-    void fuell; h += '</div>';
+    h += '</div>';
 
     // 4. Eigenkapital
     var E = ekLage();
-    h += '<div class="card halb h-ek tippbar" data-act="h-blatt" data-k="ek" role="button" tabindex="0" aria-label="Eigenkapital im Quartal im Detail"><div class="frage">Eigenkapital</div>' + hausBild(E.haus);
+    h += '<div class="card halb h-ek b-haus tippbar" data-act="h-blatt" data-k="ek" role="button" tabindex="0" aria-label="Eigenkapital im Quartal im Detail"><div class="frage">Eigenkapital</div>' + hausBild(E.haus);
     if (E.u) h += '<div class="kwert"><span class="haken">✓</span> ' + eur(E.u.betrag) + '</div><div class="kzeile">umgebucht in ' + qName(E.q) + '</div>';
     else if (E.moeglich !== undefined) h += '<div class="kwert">' + eur(E.moeglich) + '</div><div class="kzeile">kannst du jetzt umbuchen</div>';
     else if (E.fenster) h += '<div class="kwert">Jetzt prüfen</div><div class="kzeile">Kontostand eintippen</div>';
@@ -1947,10 +2088,10 @@
     h += karteDauer();
 
     // 5. To-dos, darunter Rückblick und Meilensteine
-    h += karteTodos();
+    h += karteTodos() + karteSchaetz();
     var rq = rueckblickQuartal(), na = msNaechste()[0], naS = na ? msStand(na.g) : null;
-    if (rq) h += '<button class="card halb h-klein" data-act="story" data-q="' + rq + '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M3.5 6v12M20.5 6v12"/></svg><span><b>Rückblick ' + qName(rq) + '</b><small>fünf Karten</small></span></button>';
-    h += '<button class="card ' + (rq ? 'halb' : 'breit') + ' h-klein" data-act="h-blatt" data-k="meilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>Meilensteine</b><small>' + (na && na.ziel && naS !== null && naS < na.ziel ? 'noch ' + eur(na.ziel - naS) + ' bis ' + eur(na.ziel) : D.heute.erreicht.length ? D.heute.erreicht.length + ' erreicht' : 'Vorschläge ansehen') + '</small></span></button>';
+    if (rq) h += '<button class="card halb h-klein b-vorsorge" data-act="story" data-q="' + rq + '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M3.5 6v12M20.5 6v12"/></svg><span><b>Rückblick ' + qName(rq) + '</b><small>fünf Karten</small></span></button>';
+    h += '<button class="card ' + (rq ? 'halb' : 'breit') + ' h-klein b-praxis" data-act="h-blatt" data-k="meilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>Meilensteine</b><small>' + (na && na.ziel && naS !== null && naS < na.ziel ? 'noch ' + eur(na.ziel - naS) + ' bis ' + eur(na.ziel) : D.heute.erreicht.length ? D.heute.erreicht.length + ' erreicht' : 'Vorschläge ansehen') + '</small></span></button>';
     h += '</div>';
     return h;
   }
@@ -2047,15 +2188,22 @@
     if (D.heute.konto.am) D.heute.konto.wert = Math.round((nz(D.heute.konto.wert) + u.betrag) * 100) / 100;
     save(); toast('Umbuchung ' + qName(q, true) + ' zurückgenommen');
   }
-  var FAHNE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg>';
+  var MS_BILD = { gm: '<path d="M5 9c0-1.7 3-3 7-3s7 1.3 7 3-3 3-7 3-7-1.3-7-3zm0 0v6c0 1.7 3 3 7 3s7-1.3 7-3V9M5 12c0 1.7 3 3 7 3s7-1.3 7-3"/>', ae: '<path d="M4 17l5-5 4 3 7-8M15 7h5v5"/>', qu: '<path d="M4 9h13l-3-3M20 15H7l3 3"/>', st: '<path d="M6 4l2 16h8l2-16M7 12h10"/>', im: '<path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9"/>', ei: '<path d="M12 4l2.3 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.8 2.7 1.1-5.4-4-3.7 5.4-.6z"/>' };
+  var MS_FARBE = { gm: 'haus', ae: 'vorsorge', qu: 'konto', st: 'steuer', im: 'geld', ei: 'todo' };
+  function msGruppe(k) { var g = String(k || '').split('-')[0]; return MS_BILD[g] ? g : 'ei'; }
+  function abzeichen(g, a, an) {
+    var U = 2 * Math.PI * 26;
+    return '<svg class="abz' + (an ? ' an' : '') + ' b-' + MS_FARBE[g] + '" viewBox="0 0 60 60" aria-hidden="true"><circle class="agrund" cx="30" cy="30" r="22"/><circle class="aring" cx="30" cy="30" r="26"/>' + (!an && a ? '<circle class="afort" cx="30" cy="30" r="26" stroke-dasharray="' + (a * U).toFixed(1) + ' ' + U.toFixed(1) + '" transform="rotate(-90 30 30)"/>' : '') + '<g transform="translate(16 16) scale(1.17)">' + MS_BILD[g] + '</g></svg>';
+  }
   function msZeile(v) {
     var st = v.ziel ? msStand(v.g) : null, a = st === null ? null : Math.max(0, Math.min(1, st / v.ziel));
-    return '<div class="ms">' + FAHNE + '<span><b>' + esc(v.t) + '</b>' + (a === null ? '' : '<i class="msbar"><i style="width:' + (a * 100).toFixed(1) + '%"></i></i><small>' + (st >= v.ziel ? 'Stand ' + eur(st) + ' – erreicht? Dann trag es ein.' : eur(st) + ' von ' + eur(v.ziel)) + '</small>') + '</span><button class="btn small" data-act="ms-neu" data-k="' + esc(v.k) + '">Erreicht</button></div>';
+    return '<div class="ms">' + abzeichen(v.g, a, false) + '<span><b>' + esc(v.t) + '</b>' + (a === null ? '' : '<small>' + (st >= v.ziel ? 'dein Stand: ' + eur(st) : eur(st) + ' von ' + eur(v.ziel)) + '</small>') + '</span><button class="btn small" data-act="ms-neu" data-k="' + esc(v.k) + '">Erreicht</button></div>';
   }
   function blattMeilen() {
-    var H = D.heute, next = msNaechste(), rest = msVorschlaege().filter(function (v) { return next.indexOf(v) < 0; }), an = H.erreicht.slice().sort(function (a, b) { return a.am < b.am ? 1 : -1; });
+    var H = D.heute, next = msNaechste(), ueber = msVorschlaege().filter(msUeber), rest = msVorschlaege().filter(function (v) { return next.indexOf(v) < 0 && ueber.indexOf(v) < 0; }), an = H.erreicht.slice().sort(function (a, b) { return a.am < b.am ? 1 : -1; });
     var h = '<div class="fzgruppe">' + geldmarktFeld() + feldZeile('heute.aktien.wert', H.aktien.am ? H.aktien.wert : '', 'Aktien-ETF', H.aktien.am ? 'Stand ' + tagKurz(H.aktien.am) : 'heutiger Wert laut Depot') + '</div>';
-    if (an.length) h += '<h3>Erreicht</h3>' + an.map(function (e) { return '<button class="ms an" data-act="ms-auf" data-k="' + esc(e.id) + '">' + FAHNE + '<span><b>' + esc(e.t) + '</b><small>' + datumDE(e.am) + '</small></span>' + (e.betrag === '' || e.betrag === null ? '' : '<b class="msb">' + betragText(+e.betrag) + '</b>') + '</button>'; }).join('');
+    if (an.length) h += '<h3>Deine Sammlung</h3><div class="abzliste">' + an.map(function (e) { return '<button data-act="ms-auf" data-k="' + esc(e.id) + '">' + abzeichen(msGruppe(e.k), 1, true) + '<b>' + esc(e.t) + '</b><small>' + (e.betrag === '' || e.betrag === null ? '' : betragText(+e.betrag) + '<br>') + datumDE(e.am) + '</small></button>'; }).join('') + '</div>';
+    if (ueber.length) h += '<h3>Schon geschafft? Dann trag es ein</h3>' + ueber.map(msZeile).join('');
     if (next.length) h += '<h3>Als Nächstes</h3>' + next.map(msZeile).join('');
     if (rest.length) h += '<details class="mehr innen" data-auf="h-ms"' + (ui.offen['h-ms'] ? ' open' : '') + '><summary><span>Weitere Vorschläge (' + rest.length + ')</span></summary><div class="mehrinhalt">' + rest.map(msZeile).join('') + '</div></details>';
     return h + '<div class="btns"><button class="btn" data-act="ms-neu" data-k="">Eigenen Meilenstein eintragen</button></div><p class="muted small">Die App schlägt nur vor. Erreicht ist ein Meilenstein erst, wenn du ihn einträgst.</p>';
@@ -2129,6 +2277,7 @@
   }
   function storyZeigen() {
     var n = story.k.length, i = story.i;
+    $('#dlg').dataset.karte = i;
     $('#dlg').innerHTML = '<div class="skopf"><div class="sbar" role="img" aria-label="Karte ' + (i + 1) + ' von ' + n + '">' + story.k.map(function (x, j) { return '<i' + (j <= i ? ' class="an"' : '') + '></i>'; }).join('') + '</div><div class="szeile"><span>Rückblick ' + qName(story.q, true) + '</span><button class="x" data-act="dlg-zu" aria-label="Schließen">×</button></div></div>' +
       '<div class="skarte s' + i + '" aria-live="polite">' + story.k[i] + '</div><div class="sfuss">' + (i ? '<button class="btn" data-act="story-z">Zurück</button>' : '<span></span>') + '<button class="btn primary" data-act="' + (i < n - 1 ? 'story-w' : 'dlg-zu') + '">' + (i < n - 1 ? 'Weiter' : 'Fertig') + '</button></div>';
   }
@@ -2146,7 +2295,8 @@
     if (id === 'alter') { if (!v.geburt) return 'Rente aus allen Quellen'; var a = Math.min(70, Math.max(62, +v.alter || 67)); return '≈ ' + eur(Vorsorge.rechne(vorsorgeEingabe(), a).voll.netto) + ' im Monat mit ' + a; }
     return 'Kommende Jahre durchspielen';
   }
-  function planZeile(id) { return '<button class="planzeile" data-tab="' + id + '"><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON[id] + '</svg></i><span><b>' + BEREICH_NAME[id] + '</b><small>' + merke('plan-' + id + ui.jahr, function () { return planText(id); }) + '</small></span></button>'; }
+  var BEREICH_FARBE = { uebersicht: 'konto', steuer: 'steuer', kvn: 'geld', gesamt: 'todo', eigenkapital: 'haus', alter: 'vorsorge', planung: 'praxis', buchungen: 'konto', daten: 'konto', heute: 'geld', planen: 'konto' };
+  function planZeile(id) { return '<button class="planzeile b-' + BEREICH_FARBE[id] + '" data-tab="' + id + '"><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON[id] + '</svg></i><span><b>' + BEREICH_NAME[id] + '</b><small>' + merke('plan-' + id + ui.jahr, function () { return planText(id); }) + '</small></span></button>'; }
   function viewPlanen() {
     var s = navOrdnung(), vis = sichtbareBereiche(), h = '<div class="hkopf"><h1>Planen</h1></div>';
     PLAN_GRUPPEN.forEach(function (g) {
@@ -2198,15 +2348,18 @@
         '<button class="btn small primary" data-act="auswahl-aus">Fertig</button></div></div>';
     }
     if (!liste.length) return h + '<div class="card empty">Keine Buchungen für diese Auswahl.</div>';
-    h += '<div class="card" style="padding:4px 12px"><ul class="blist' + (aw ? ' waehlen' : '') + '">';
+    h += '<div class="card bkarte"><ul class="blist' + (aw ? ' waehlen' : '') + '">';
+    var tag = null, GI = { praxis_ein: ['geld', '<path d="M12 5v13M6.5 12.5L12 18l5.5-5.5"/>'], praxis_aus: ['praxis', '<path d="M5 9h14v10H5zM9 9V6h6v3"/>'], praxis_inv: ['praxis', '<path d="M5 9h14v10H5zM9 9V6h6v3"/>'], vorsorge: ['vorsorge', '<path d="M12 5c-4.4 0-7.5 3-7.5 7h15c0-4-3.1-7-7.5-7zM12 12v6a1.8 1.8 0 0 1-3.6 0"/>'], steuer: ['steuer', '<path d="M6 4l2 16h8l2-16M7 12h10"/>'], privat: ['todo', '<circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c.6-3.6 3.2-5.5 6.5-5.5s5.900 1.900 6.500 5.500"/>'], neutral: ['neutral', '<path d="M4 9h13l-3-3M20 15H7l3 3"/>'] };
     liste.slice(0, f.limit).forEach(function (b) {
+      if (b.datum !== tag) { tag = b.datum; h += '<li class="btag" role="presentation">' + +tag.slice(8, 10) + '. ' + MONAT_LANG[+tag.slice(5, 7) - 1] + '</li>'; }
+      var gi = GI[gruppe(b.kat)] || ['leer', '<path d="M9 9.500a3 3 0 1 1 4 2.800c-.7.300-1 .8-1 1.700M12 17.500v.1"/>'];
       var sj = b.steuerjahr && +b.steuerjahr !== +b.datum.slice(0, 4) ? '<span class="tag">Steuerjahr ' + b.steuerjahr + '</span>' : '';
       var an = aw && aw[b.id];
       h += '<li' + (an ? ' class="gewaehlt"' : '') + '><div class="d"' + (aw ? ' data-act="waehle" data-id="' + b.id + '"' : '') + '>' +
-        (aw ? '<input type="checkbox" data-act="waehle" data-id="' + b.id + '"' + (an ? ' checked' : '') + ' aria-label="Buchung auswählen">' : '') + datumDE(b.datum) + '</div>' +
-        '<div class="t" data-act="' + (aw ? 'waehle' : 'bearbeiten') + '" data-id="' + b.id + '"><div class="who">' + esc(b.gegenpartei || '–') + sj + '</div><div class="what">' + esc(b.text || b.notiz || '') + '</div></div>' +
+        (aw ? '<input type="checkbox" data-act="waehle" data-id="' + b.id + '"' + (an ? ' checked' : '') + ' aria-label="Buchung auswählen">' : '<span class="bicon b-' + gi[0] + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + gi[1] + '</svg></span>') + '</div>' +
+        '<div class="t" data-act="' + (aw ? 'waehle' : 'bearbeiten') + '" data-id="' + b.id + '"><div class="who">' + esc(kurzName(b.gegenpartei) || '–') + sj + '</div><div class="what">' + esc(b.text || b.notiz || '') + '</div></div>' +
         '<div class="s"><select data-kat="' + b.id + '" class="' + (b.kat ? '' : 'leer') + '" aria-label="Kategorie">' + katOptions(b.kat) + '</select></div>' +
-        '<div class="a ' + (b.betrag < 0 ? 'neg' : 'pos') + '">' + eur(b.betrag, 2) + '</div></li>';
+        '<div class="a ' + (b.betrag < 0 ? '' : 'pos') + '">' + (b.betrag > 0 ? '+' : '') + eur(b.betrag, 2) + '</div></li>';
     });
     h += '</ul>';
     if (liste.length > f.limit) h += '<div class="btns" style="justify-content:center;margin:10px 0"><button class="btn" data-act="mehr">Weitere ' + Math.min(200, liste.length - f.limit) + ' anzeigen</button></div>';
@@ -2567,7 +2720,7 @@
   // Ergebnis zuerst, Eingaben in aufklappbaren Gruppen mit Ein-Zeilen-Zusammenfassung, Erklärungen hinter „i“.
   function viewSteuer() {
     var Y = ui.jahr, A = auswertung(Y), R = A.R, S = st(Y), p = 'steuer.' + Y, Pa = R.personen[0];
-    var tarifInfo = R.parameter.fortgeschrieben ? 'Tarif 2026 mit ' + pct(D.settings.inflation) + ' p. a. fortgeschrieben.' : (Y < 2026 ? 'Tarif 2026 als Näherung.' : 'Tarif 2026 (§ 32a EStG).');
+    var tarifInfo = R.parameter.fortgeschrieben ? 'Geltender Tarif, ab 2028 mit ' + pct(D.settings.inflation) + ' pro Jahr fortgeschrieben.' : Y < 2026 ? 'Tarif 2026 als Näherung.' : Y === 2027 ? 'Tarif 2026: Er gilt 2027 weiter, bis die geplante Steuerreform beschlossen ist (Stand Dezember 2026). Kommt sie, sinkt die Steuer etwas.' : 'Tarif 2026 (§ 32a EStG).';
     var h = '<h1>Steuer ' + Y + '</h1>';
     var lohnAbzug = nz(S.lohn.lohnsteuer) + nz(S.lohn.soli) + nz(S.lohn.kist) + (S.zusammen ? nz(S.partner.lohn.lohnsteuer) + nz(S.partner.lohn.soli) + nz(S.partner.lohn.kist) : 0);
     var bezahlt = A.bezahlt.est + A.bezahlt.soli + A.bezahlt.kist;
@@ -2637,7 +2790,7 @@
     var ustIst = nz(A.ist.lehre) + nz(A.ist.sonst_be), ustProg = Math.max(ustIst, nz(A.prog.lehre) + nz(A.prog.sonst_be));
     if (ustProg > 0) {
       var ustWarn = ustProg >= 20000;
-      h += gruppeKarte('st-ust', 'Umsatzsteuer ' + info('Heilbehandlung (§ 4 Nr. 14 UStG) und Vermietung von Räumen (§ 4 Nr. 12) sind steuerfrei, Ausfallhonorare sind Schadensersatz. Lehre, Supervision und Sonstiges können umsatzsteuerpflichtig sein (Befreiung nach § 4 Nr. 21 prüfen). Dann gilt die Kleinunternehmerregelung: unter 25.000 € im Vorjahr und 100.000 € im laufenden Jahr keine Umsatzsteuer; die steuerfreien Umsätze zählen nicht mit.'),
+      h += gruppeKarte('st-ust', 'Umsatzsteuer ' + info('Heilbehandlung (§ 4 Nr. 14 UStG) und Vermietung von Räumen (§ 4 Nr. 12) sind steuerfrei, Ausfallhonorare sind Schadensersatz. Lehre, Supervision und Sonstiges können umsatzsteuerpflichtig sein (Befreiung nach § 4 Nr. 21 prüfen). Dann gilt die Kleinunternehmerregelung: höchstens 25.000 € im Vorjahr und 100.000 € im laufenden Jahr: keine Umsatzsteuer; die steuerfreien Umsätze zählen nicht mit.'),
         (ustWarn ? '⚠ ' : '') + 'Lehre und Sonstiges ' + eur(ustProg) + ' von 25.000 €',
         '<p>' + (ustWarn ? '<b>Nahe an der Kleinunternehmergrenze.</b> Bitte mit dem Steuerberater klären, ob diese Einnahmen umsatzsteuerfrei sind.' : 'Deutlich unter der Kleinunternehmergrenze – keine Umsatzsteuer.') + '</p><p class="muted small">Bisher ' + eur(ustIst) + ', Prognose ' + Y + ' ' + eur(ustProg) + '.</p>');
     }
@@ -2820,10 +2973,10 @@
     var B = gesamtBasis(), verf = B.q.monat, konsum = nz(D.gesamt.konsum);
     var avAn = v.etf.av.aktiv !== 'nein';
     var toepfe = [
-      { n: 'Leben', w: konsum, f: 'var(--teil-kosten)' },
-      { n: 'Aktien-ETF', w: nz(v.etf.frei.sparrate), f: 'var(--series-1)' },
-      { n: 'Altersvorsorgedepot', w: avAn ? nz(v.etf.av.eigen) / 12 : 0, f: 'var(--series-2)' },
-      { n: 'Geldmarkt-ETF', w: k.sparModus === 'rest' ? Math.max(0, lebensplan().punkte.length ? lebensplan().punkte[0].t.rest : 0) : nz(k.sparrate), f: 'var(--series-3)' },
+      { n: 'Leben', w: konsum, f: 'var(--c-neutral)' },
+      { n: 'Aktien-ETF', w: nz(v.etf.frei.sparrate), f: 'var(--c-konto)' },
+      { n: 'Altersvorsorgedepot', w: avAn ? nz(v.etf.av.eigen) / 12 : 0, f: 'var(--c-praxis)' },
+      { n: 'Geldmarkt-ETF', w: k.sparModus === 'rest' ? Math.max(0, lebensplan().punkte.length ? lebensplan().punkte[0].t.rest : 0) : nz(k.sparrate), f: 'var(--c-haus)' },
       { n: 'Versorgungswerk extra', w: nz(v.pvw.mehr) / 12, f: 'var(--teil-vorsorge)' }
     ];
     var verplant = toepfe.reduce(function (s, t) { return s + t.w; }, 0), rest = verf - verplant;
@@ -2891,7 +3044,7 @@
         };
         var serien = [{ name: 'Aktien-ETF', werte: jahre.map(function (j) { return wert(dv, j, 'frei'); }) },
           { name: 'Altersvorsorgedepot', werte: jahre.map(function (j) { return wert(dv, j, 'av'); }) }];
-        if (ekv) serien.push({ name: 'Geldmarkt-ETF', werte: jahre.map(geld) });
+        if (ekv) serien.push({ name: 'Geldmarkt-ETF', f: 'var(--c-haus)', werte: jahre.map(geld) });
         h += '<div class="card">' + kopf('Dein Vermögen bis zur Rente', 'Depotwerte in heutigem Geld, ohne Versorgungswerk, gesetzliche Rente und VBL (das sind Rentenansprüche, kein Vermögen). Der Geldmarkt-ETF wird im Kaufjahr ' + (ekv ? ekv.kaufjahr : '') + ' für die Immobilie aufgebraucht; danach bleibt der Notgroschen.') +
           linienChart(serien, jahre) + '</div>';
       }
@@ -3080,7 +3233,7 @@
         '<h3>Freies ETF-Depot</h3>' + T.frei.text + '<h3>Altersvorsorgedepot</h3>' + T.av.text + '<h3>Angaben Altersvorsorgedepot</h3><div class="fzgruppe"><label class="fz"><span>Einplanen</span>' + sel('vorsorge.etf.av.aktiv', et.av.aktiv, [['ja', 'ja'], ['nein', 'nein']]) + '</label>' +
         feldZeile('vorsorge.etf.av.eigen', et.av.eigen, 'Eigenbeitrag (€/Jahr)', 'gefördert bis 1.800 €') + pz('vorsorge.etf.av.kosten', et.av.kosten, 'Kosten % p. a.', 0.05) +
         '<label class="fz"><span>Steuererstattung ins freie Depot</span>' + sel('vorsorge.etf.av.reinvest', et.av.reinvest, [['ja', 'ja'], ['nein', 'nein']]) + '</label></div>' +
-        '<h3>Angaben freies Depot</h3><div class="fzgruppe">' + feldZeile('vorsorge.etf.frei.kapital', et.frei.kapital, 'Startkapital (€)') + feldZeile('vorsorge.etf.frei.sparrate', et.frei.sparrate, 'Sparrate (€/Monat)') +
+        '<h3>Angaben freies Depot</h3><div class="fzgruppe">' + feldZeile('vorsorge.etf.frei.kapital', et.frei.kapital, 'Aktien-ETF heute oder zum Start (€)', D.heute.aktien.am ? 'Stand ' + tagKurz(D.heute.aktien.am) : '') + feldZeile('vorsorge.etf.frei.sparrate', et.frei.sparrate, 'Sparrate (€/Monat)') +
         pz('vorsorge.etf.frei.dynamik', et.frei.dynamik, 'Sparrate steigt % p. a.') + pz('vorsorge.etf.frei.kosten', et.frei.kosten, 'Kosten (TER) % p. a.', 0.05) + '</div>' +
         '<h3>Für beide</h3><div class="fzgruppe">' + pz('vorsorge.etf.rendite', et.rendite, 'Rendite vor Kosten % p. a. (nominal)', 0.25) + pz('vorsorge.etf.basiszins', et.basiszins, 'Basiszins Vorabpauschale %', 0.1) +
         feldZeile('vorsorge.etf.endalter', et.endalter, 'Entnahme bis Alter') + feldZeile('vorsorge.etf.start', et.start, 'Sparbeginn (Jahr)') + '</div>' +
@@ -3103,9 +3256,9 @@
     var H = D.hochrechnung, Y = new Date().getFullYear(), A = auswertung(Y);
     var h = '<h1>Planung</h1>';
     // Hochrechnung
-    var methodeInfo = { linear: 'Jede Kategorie wird mit ihrem bisherigen Verlauf aufs Jahr hochgerechnet.', sitzungen: 'KV- und Privathonorare: bisher plus verbleibende Wochen × Sitzungen × Honorar. Alles andere linear.', manuell: 'Du gibst je Kategorie den erwarteten Jahreswert ein. Leere Felder werden linear hochgerechnet.' }[H.methode];
+    var methodeInfo = { linear: 'Jede Kategorie wird mit ihrem bisherigen Verlauf aufs Jahr hochgerechnet. Gibt es Buchungen vom Vorjahr, fließen sie ein: anfangs stark, dann immer weniger. Anschaffungen gelten als einmalig.', sitzungen: 'KV- und Privathonorare: bisher plus verbleibende Wochen × Sitzungen × Honorar. Alles andere nach bisherigem Verlauf.', manuell: 'Du gibst je Kategorie den erwarteten Jahreswert ein. Leere Felder schätzt die App.' }[H.methode];
     var hr = kopf('Hochrechnung ' + Y, methodeInfo) +
-      '<div class="seg" style="margin-bottom:12px"><button data-act="set" data-path="hochrechnung.methode" data-v="linear" aria-pressed="' + (H.methode === 'linear') + '">Linear</button><button data-act="set" data-path="hochrechnung.methode" data-v="sitzungen" aria-pressed="' + (H.methode === 'sitzungen') + '">Sitzungen</button><button data-act="set" data-path="hochrechnung.methode" data-v="manuell" aria-pressed="' + (H.methode === 'manuell') + '">Planwerte</button></div>' +
+      '<div class="seg" style="margin-bottom:12px"><button data-act="set" data-path="hochrechnung.methode" data-v="linear" aria-pressed="' + (H.methode === 'linear') + '">Verlauf</button><button data-act="set" data-path="hochrechnung.methode" data-v="sitzungen" aria-pressed="' + (H.methode === 'sitzungen') + '">Sitzungen</button><button data-act="set" data-path="hochrechnung.methode" data-v="manuell" aria-pressed="' + (H.methode === 'manuell') + '">Planwerte</button></div>' +
       '<div class="pills"><span>Gewinn <b>' + eur(A.P.gewinn) + '</b></span><span>Steuern <b>' + eur(A.R.gesamt) + '</b></span><span>bleibt <b>' + eur(A.verfuegbar / 12) + '</b>/Monat</span></div>';
     if (H.methode === 'sitzungen') {
       hr += '<div class="fzgruppe">' + feldZeile('hochrechnung.kvnSitz', H.kvnSitz, 'KV: Sitzungen/Woche') + feldZeile('hochrechnung.kvnHon', H.kvnHon, 'KV: Honorar je Sitzung') +
@@ -3115,8 +3268,8 @@
       ['praxis_ein', 'praxis_aus', 'praxis_inv', 'vorsorge'].forEach(function (g) {
         var gname = GRUPPEN.filter(function (x) { return x.id === g; })[0].name;
         var felder = katsIn(g).map(function (k) {
-          var i = A.ist[k.id] || 0, lin = A.t > 0.04 ? i / A.t : i, mv = (H.manuell[Y] || {})[k.id];
-          return '<label class="fz"><span>' + wbr(esc(k.name)) + '<small>bisher ' + eur(Math.abs(i)) + ' · linear ' + eur(Math.abs(lin)) + '</small></span><input type="number" step="1" inputmode="decimal" data-bind="hochrechnung.manuell.' + Y + '.' + k.id + '" value="' + (mv === 0 || mv ? mv : '') + '" placeholder="≈ ' + Math.round(Math.abs(lin)).toLocaleString('de-DE') + '"></label>';
+          var i = A.ist[k.id] || 0, lin = A.auto[k.id] || 0, mv = (H.manuell[Y] || {})[k.id];
+          return '<label class="fz"><span>' + wbr(esc(k.name)) + '<small>bisher ' + eur(Math.abs(i)) + ' · geschätzt ' + eur(Math.abs(lin)) + '</small></span><input type="number" step="1" inputmode="decimal" data-bind="hochrechnung.manuell.' + Y + '.' + k.id + '" value="' + (mv === 0 || mv ? mv : '') + '" placeholder="≈ ' + Math.round(Math.abs(lin)).toLocaleString('de-DE') + '"></label>';
         }).join('');
         hr += '<details class="mehr innen" data-auf="hm-' + g + '"' + (ui.offen['hm-' + g] ? ' open' : '') + '><summary><span>' + esc(gname) + '</span></summary><div class="mehrinhalt"><div class="fzgruppe">' + felder + '</div></div></details>';
       });
@@ -3134,7 +3287,7 @@
     var jl = Object.keys(alleJahre).map(Number).sort();
     var serien = D.szenarien.slice(0, 4).map(function (s) { return { name: s.name, werte: jl.map(function (y) { return s.jahre[y] ? szRechne(s, y).verfuegbar / 12 : 0; }) }; });
     var leer = erg.umsatz === 0, allesLeer = D.szenarien.every(function (x) { return Object.keys(x.jahre).every(function (y) { return szRechne(x, +y).umsatz === 0; }); });
-    h += '<div class="card">' + kopf('Szenarien', '„Bleibt pro Monat“ = Einnahmen − Betriebsausgaben − Anschaffungen − Steuern − private Vorsorge (bei Zusammenveranlagung mit Partnerin). Der Tarif ab 2027 wird mit ' + pct(D.settings.inflation) + ' p. a. fortgeschrieben (Einstellungen).') +
+    h += '<div class="card">' + kopf('Szenarien', '„Bleibt pro Monat“ = Einnahmen − Betriebsausgaben − Anschaffungen − Steuern − private Vorsorge (bei Zusammenveranlagung mit Partnerin). Für 2027 rechnet die App mit dem geltenden Tarif, ab 2028 mit ' + pct(D.settings.inflation) + ' Anpassung pro Jahr (Einstellungen).') +
       '<div class="row" style="align-items:flex-end"><label class="f" style="max-width:260px"><span>Szenario</span><select id="sz-wahl">' + D.szenarien.map(function (s) { return '<option value="' + s.id + '"' + (s.id === sz.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label></div>' +
       (leer ? '<p class="satz small">Noch leer. Die App füllt die Jahre aus der Hochrechnung ' + Y + ', danach passt du nur noch an.</p><div class="btns"><button class="btn primary" data-act="sz-prognose">Jahre füllen</button></div>' : '') +
       (allesLeer ? '</div>' : '<p class="muted small" style="margin:4px 0 0">Bleibt pro Monat</p>' + linienChart(serien, jl) +
@@ -3223,7 +3376,7 @@
     h += gruppeKarte('e-annahmen', 'Annahmen', 'Inflation ' + pct(D.settings.inflation) + ' · KiSt ' + pct(D.settings.kistSatz, 0),
       '<div class="fzgruppe"><label class="fz"><span>Inflation / Tarif-Fortschreibung % p. a.</span><input type="number" step="0.1" data-bindpct="settings.inflation" value="' + D.settings.inflation * 100 + '"></label>' +
       '<label class="fz"><span>Kirchensteuersatz %</span><input type="number" step="1" data-bindpct="settings.kistSatz" value="' + D.settings.kistSatz * 100 + '"></label></div>' +
-      '<p class="muted small">Steuerparameter 2026: Grundfreibetrag 12.348 €, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge 30.826 € (2027 voraussichtlich 32.308 €). Beitragsbemessungsgrenzen 2027: KV 76.500 €, RV 106.200 € – damit PVW-Regelbeitrag 1/10 rund 164,61 €/Monat. Version ' + APP_VERSION + '.</p>');
+      '<p class="muted small">Steuerparameter 2026: Grundfreibetrag 12.348 €, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge 30.826 € (2027: 32.308 €). Für 2027 gilt der Tarif 2026 weiter, solange die Steuerreform nicht beschlossen ist. Beitragsbemessungsgrenzen 2027: KV 76.500 €, RV 106.200 € – damit PVW-Regelbeitrag 1/10 rund 164,61 €/Monat. Version ' + APP_VERSION + '.</p>');
 
     h += gruppeKarte('e-loeschen', 'Löschen', '',
       '<p class="muted small">„Alle Buchungen löschen“ behält Regeln, Steuerangaben, KVN und Planung – ein neuer Import ordnet dann wieder zu. Einzelne Buchungen löschst du unter Buchungen → Auswählen.</p>' +
@@ -3389,7 +3542,7 @@
     else root.setAttribute('data-theme', { hell: 'light', gedimmt: 'dim', dunkel: 'dark' }[sc]);
     var ak = AKZENTE[D.settings.akzent] || AKZENTE.petrol, w = ak[1][wirksamesSchema()];
     root.style.setProperty('--accent', w[0]); root.style.setProperty('--accent-ink', w[1]); root.style.setProperty('--accent-soft', w[2]);
-    root.style.setProperty('--teil-bleibt', w[0]);
+    if (D.settings.farbe === 'dezent') root.setAttribute('data-farbe', 'dezent'); else root.removeAttribute('data-farbe');
     var bg = getComputedStyle(root).getPropertyValue('--bg').trim();
     $$('meta[name=theme-color]').forEach(function (m) { m.setAttribute('content', bg); m.removeAttribute('media'); });
   }
@@ -3398,7 +3551,8 @@
     var sc = D.settings.schema || 'auto', ak = AKZENTE[D.settings.akzent] ? D.settings.akzent : 'petrol', wsc = wirksamesSchema();
     return '<div class="seg breit">' + SCHEMATA.map(function (x) { return '<button data-act="schema" data-v="' + x[0] + '" aria-pressed="' + (sc === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
       '<p class="muted small" style="margin:6px 0 12px">„Automatisch“ folgt dem Hell- oder Dunkelmodus deines Geräts.</p>' +
-      '<div class="akzente">' + Object.keys(AKZENTE).map(function (k) {
+      '<div class="frage">Kartenfarben</div><div class="seg breit" style="margin-bottom:14px"><button data-act="farbe" data-v="farbig" aria-pressed="' + (D.settings.farbe !== 'dezent') + '">Farbig</button><button data-act="farbe" data-v="dezent" aria-pressed="' + (D.settings.farbe === 'dezent') + '">Dezent</button></div>' +
+      '<div class="frage">Farbe für Knöpfe</div><div class="akzente">' + Object.keys(AKZENTE).map(function (k) {
         var f = AKZENTE[k][1][wsc];
         return '<button class="akzent" data-act="akzent" data-v="' + k + '" aria-pressed="' + (k === ak) + '" aria-label="Akzentfarbe ' + AKZENTE[k][0] + '"><i style="background:' + f[0] + '">' + (k === ak ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="' + f[1] + '" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' : '') + '</i><span>' + AKZENTE[k][0] + '</span></button>';
       }).join('') + '</div>';
@@ -3409,7 +3563,7 @@
   function sicherungTage() { var v = nz(D.settings.sicherungTage) || 7; return SICHERUNG_TAGE.indexOf(v) >= 0 ? v : 7; }
   function sicherungName() { return 'finanzkompass-sicherung-' + isoHeute() + '.json'; }
   function sicherungText() { D.meta.letzteSicherung = new Date().toISOString(); save(true); return JSON.stringify(D, null, 1); }
-  function tageSeit(iso) { if (!iso) return null; return Math.floor((new Date(isoHeute() + 'T12:00:00') - new Date(iso.slice(0, 10) + 'T12:00:00')) / 864e5); }
+  function tageSeit(iso) { return iso ? Math.max(0, Heute.tageZwischen(Heute.iso(new Date(iso)), isoHeute())) : null; }
   function sicherungAlter() { var t = tageSeit(D.meta.letzteSicherung); return t === null ? 'noch nie' : t === 0 ? 'heute' : t === 1 ? 'gestern' : 'vor ' + t + ' Tagen'; }
   function sicherungHerunterladen() {
     var blob = new Blob([sicherungText()], { type: 'application/json' });
@@ -3466,7 +3620,6 @@
       case 'csv-import': csvImportieren(); break;
       case 'dlg-zu': $('#dlg').close(); break;
       case 'mehr': ui.filter.limit += 200; render(); break;
-      case 'zeige-unkat': ui.tab = 'buchungen'; ui.filter.kat = '_leer'; render(); break;
       case 'regeln-anwenden': { var n = regelnAnwenden(true); save(); toast(n + ' Buchungen zugeordnet'); break; }
       case 'regeln-alle': { if (!confirm('Regeln auf alle Buchungen anwenden? Bestehende Zuordnungen können sich ändern.')) break; var n2 = regelnAnwenden(false); save(); toast(n2 + ' Buchungen neu zugeordnet'); break; }
       case 'regel-neu': {
@@ -3474,19 +3627,11 @@
         D.regeln.push({ id: uid(), feld: $('#rg-feld').value, muster: mu, kat: $('#rg-kat').value });
         var n3 = regelnAnwenden(true); save(); toast('Regel angelegt' + (n3 ? ' · ' + n3 + ' Buchungen zugeordnet' : '')); break;
       }
-      case 'loeschen-angezeigt': {
-        var weg = buchungenGefiltert(), wegIds = {};
-        if (!weg.length) break;
-        var fl = ui.filter, besch = [ui.jahr];
-        if (fl.monat) besch.push(MONATE[+fl.monat - 1]);
-        if (fl.kat) besch.push(fl.kat === '_leer' ? 'ohne Kategorie' : fl.kat.indexOf('g:') === 0 ? 'Gruppe ' + (GRUPPEN.filter(function (g) { return 'g:' + g.id === fl.kat; })[0] || {}).name : katName(fl.kat));
-        if (fl.suche) besch.push('Suche „' + fl.suche + '“');
-        if (!confirm(weg.length + ' Buchungen löschen (' + besch.join(', ') + ')?\n\nTipp: vorher unter Daten eine Datensicherung herunterladen.')) break;
-        weg.forEach(function (b) { wegIds[b.id] = 1; });
-        D.buchungen = D.buchungen.filter(function (b) { return !wegIds[b.id]; });
-        save(); toast(weg.length + ' Buchungen gelöscht'); break;
-      }
       case 'schema': D.settings.schema = a.dataset.v; darstellungAnwenden(); save(); break;
+      case 'farbe': D.settings.farbe = a.dataset.v; darstellungAnwenden(); save(); break;
+      case 'kompass': kompassDrehen(); break;
+      case 'schaetz-ok': schaetzAufloesen(); break;
+      case 'schaetz-neu': D.heute.schaetz = { nr: nz(D.heute.schaetz.nr) + 1, tipp: null, bis: '' }; ui.schaetzTipp = null; save(); break;
       case 'akzent': D.settings.akzent = a.dataset.v; darstellungAnwenden(); save(); break;
       case 'karte-blatt': karteBlatt(a.dataset.k); break;
       case 'info': e.preventDefault(); e.stopPropagation(); infoBlatt(a.dataset.k); break;
@@ -3503,6 +3648,7 @@
         if (ui.filter.suche) ui.filter.kat = '';
         ui.scroll.buchungen = 0; render(); zuSeite('buchungen'); break;
       }
+      case 'zu-todos': { var zt = $('.h-todos'); if (zt) { zt.scrollIntoView({ behavior: ruhig() ? 'auto' : 'smooth', block: 'center' }); zt.classList.remove('blink'); void zt.offsetWidth; zt.classList.add('blink'); } break; }
       case 'dauer-aus': D.heute.dauerAus = true; save(); toast('Du findest sie unter Einstellungen → Heute-Seite.'); break;
       case 'dauer-auf': ui.dauerId = a.dataset.k; hBlatt('dauer1'); break;
       case 'dauer-weg': D.heute.dauer = D.heute.dauer.filter(function (x) { return x.id !== a.dataset.k; }); speicherStand++; hBlatt('dauer'); save(); break;
@@ -3668,8 +3814,8 @@
         inp.onchange = function () {
           var f = inp.files[0]; if (!f) return;
           f.text().then(function (t) {
-            var neu = migrate(JSON.parse(t));
-            if (!neu.buchungen) throw new Error('Keine Finanzkompass-Datei');
+            var roh = JSON.parse(t); if (!roh || !Array.isArray(roh.buchungen) || !roh.meta) throw new Error('Das ist keine Finanzkompass-Sicherung');
+            var neu = migrate(roh);
             if (!confirm('Datensicherung vom ' + new Date(neu.meta.geaendert).toLocaleString('de-DE') + ' mit ' + neu.buchungen.length + ' Buchungen einlesen? Die aktuellen Daten in diesem Browser werden ersetzt.')) return;
             zwischenstandSichern('vor „Wiederherstellen“').then(function () { D = neu; save(); toast('Datensicherung eingelesen · vorheriger Stand liegt unter „Zwischenstände“'); });
           }).catch(function (err) { toast('Einlesen fehlgeschlagen: ' + err.message); });
@@ -3678,8 +3824,8 @@
       }
       case 'reset': {
         if (!confirm('Wirklich alle Daten in diesem Browser löschen?')) break;
-        if (!confirm('Letzte Rückfrage: Löschen kann nicht rückgängig gemacht werden.')) break;
-        localStorage.removeItem(STORE_KEY); D = defaultData(); fileHandle = null; dateiStatus = 'keine'; idbDel('handle'); render(); toast('Daten gelöscht'); break;
+        if (!confirm('Letzte Rückfrage: Auch die Zwischenstände werden gelöscht. Das lässt sich nicht rückgängig machen.')) break;
+        localStorage.removeItem(STORE_KEY); D = defaultData(); fileHandle = null; dateiStatus = 'keine'; idbDel('handle'); idbDel('zwischenstaende'); speicherStand++; render(); toast('Daten gelöscht'); break;
       }
     }
   });
@@ -3723,12 +3869,13 @@
       if (el.dataset.bind === 'heute.konto.wert') D.heute.konto.am = isoHeute();
       if (el.dataset.bind === 'heute.tagesgeld.wert') { D.heute.tagesgeld.am = isoHeute(); D.ruecklage.betrag = nz(v); }
       if (el.dataset.bind === 'eigenkapital.kapital') D.heute.geldmarktAm = isoHeute();
-      if (el.dataset.bind === 'heute.aktien.wert') D.heute.aktien.am = isoHeute();
+      if (el.dataset.bind === 'heute.aktien.wert') { D.heute.aktien.am = isoHeute(); if (nz(v) > 0) D.vorsorge.etf.frei.kapital = nz(v); } // dieselbe Zahl wie in der Altersvorsorge
       if (el.dataset.bind === 'ruecklage.betrag') { D.heute.tagesgeld.wert = nz(v); D.heute.tagesgeld.am = isoHeute(); }
       save(); return;
     }
   });
   document.addEventListener('input', function (e) {
+    if (e.target.id === 'schaetz') { ui.schaetzTipp = +e.target.value; $('#schaetz-aus').textContent = schaetzWert({ e: e.target.dataset.e }, ui.schaetzTipp); return; }
     if (e.target.dataset && e.target.dataset.wenn) {
       var k = e.target.dataset.wenn; ui.wenn[k] = +e.target.value;
       var o = document.getElementById('wenn-' + k); if (o) o.textContent = wennLabel(k, ui.wenn[k]);

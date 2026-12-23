@@ -49,5 +49,10 @@ gleich('Grundfreibetrag 2026', p26.grundfreibetrag, 12348, 0);
 // 5. Ohne Fortschreibung entspricht tarif() dem Tarif 2026
 gleich('Tarif 2026 ohne Fortschreibung', S.tarif(100000, 2026, 0), S.tarif2026(100000), 0);
 
+// 6. 2027 gilt der Tarif 2026 weiter (Steuerreform am 23.12.2026 nicht beschlossen), ab 2028 fortgeschrieben
+gleich('Tarif 2027 = geltender Tarif', S.tarif(100000, 2027, 0.02), S.tarif2026(100000), 0);
+gleich('Tarif 2028 um ein Jahr fortgeschrieben', S.tarif(102000, 2028, 0.02), Math.floor(1.02 * S.tarif2026(100000)), 1);
+gleich('Höchstbetrag Altersvorsorge 2028', S.parameter(2028, 0.02).hoechstbetragAV, Math.round(32308 * 1.02), 0);
+
 console.log('\n' + (n - fehler) + ' von ' + n + ' Prüffällen bestanden');
 process.exit(fehler ? 1 : 0);

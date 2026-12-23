@@ -1,5 +1,6 @@
 /* Finanzkompass – Steuer-Engine (Einkommensteuer, Soli, Kirchensteuer)
- * Rechtsstand: Veranlagungszeitraum 2026. Folgejahre werden per Inflationsannahme fortgeschrieben.
+ * Rechtsstand: Tarif 2026. Er gilt auch 2027, solange das Einkommensteuerreformgesetz 2027 nicht beschlossen ist
+ * (Stand 23.12.2026: Beschluss für Januar 2027 angekündigt). Ab 2028 wird per Inflationsannahme fortgeschrieben.
  * Orientierungsrechnung – ersetzt keine Steuerberatung.
  */
 (function (root, factory) {
@@ -40,9 +41,10 @@
     return rundeAb(est);
   }
 
-  // Faktor der Fortschreibung für ein Jahr (2026 = 1)
+  // Faktor der Fortschreibung für ein Jahr (bis zum letzten Jahr mit geltendem Tarif = 1)
+  var TARIF_BIS = 2027;
   function faktor(jahr, inflation) {
-    var n = Math.max(0, (jahr || 2026) - 2026);
+    var n = Math.max(0, (jahr || 2026) - TARIF_BIS);
     return Math.pow(1 + (inflation || 0), n);
   }
 
@@ -64,7 +66,7 @@
       faktor: f,
       grundfreibetrag: Math.round(BASIS_2026.grundfreibetrag * f),
       soliFreigrenze: Math.round(BASIS_2026.soliFreigrenze * f),
-      hoechstbetragAV: bk.hoechstbetragAV || Math.round(BASIS_2026.hoechstbetragAV * f),
+      hoechstbetragAV: bk.hoechstbetragAV || Math.round((jahr > TARIF_BIS ? BEKANNT[TARIF_BIS] : BASIS_2026).hoechstbetragAV * f),
       hbSonstigeSelbst: BASIS_2026.hbSonstigeSelbst,
       hbSonstigeZuschuss: BASIS_2026.hbSonstigeZuschuss,
       arbeitnehmerPausch: BASIS_2026.arbeitnehmerPausch,

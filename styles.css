@@ -999,3 +999,182 @@ button.ms + button.ms { border-top: 1px solid var(--line); }
 .msbar { display: block; height: 7px; border-radius: 4px; background: var(--surface-3); overflow: hidden; margin: 7px 0 4px; font-style: normal; }
 .msbar i { display: block; height: 100%; border-radius: 4px; background: var(--haus); }
 .msb { font-variant-numeric: tabular-nums; }
+
+/* =====================================================================
+   2.4: Jeder Bereich hat seine Farbe
+   60 % ruhige Fläche, 30 % getönte Karten, 10 % kräftige Akzente. Farbe steht
+   nie allein: Immer kommt ein Wort, ein Zeichen oder eine Form dazu.
+   ===================================================================== */
+:root {
+  --bg: #EFF3F3; --surface: #FFFFFF; --surface-2: #E5EBEB; --surface-3: #D3DCDC; --line: #DCE4E4; --grid: #DCE4E4;
+  --ink: #17211F; --ink-2: #3E4B48; --ink-3: #56635F;
+  --c-geld: #1E9468; --c-praxis: #C98316; --c-steuer: #6F47C9; --c-vorsorge: #1C9BC0; --c-haus: #D8603A; --c-konto: #2E6BB8; --c-todo: #C24F7C; --c-abw: #B87400; --c-neutral: #7D8986;
+  --ton: 13%; --kompass: #0E4A4D; --kompass-2: #17646A;
+}
+:root[data-theme="dim"] {
+  --bg: #26292D; --surface: #30343A; --surface-2: #3B4047; --surface-3: #4A5058; --line: #3F444B; --grid: #3F444B;
+  --ink: #ECEAE6; --ink-2: #D2CFCA; --ink-3: #B9B6B1;
+  --c-geld: #4DB98A; --c-praxis: #DDA544; --c-steuer: #9A85EE; --c-vorsorge: #4FB4D4; --c-haus: #E88560; --c-konto: #6FA0E6; --c-todo: #E07FA6; --c-abw: #E8B95C; --c-neutral: #9BA5A3;
+  --ton: 15%; --kompass: #17474B; --kompass-2: #22616A;
+}
+:root[data-theme="dark"] {
+  --bg: #101314; --surface: #1A1E20; --surface-2: #262B2E; --surface-3: #343B3E; --line: #282E31; --grid: #282E31;
+  --c-geld: #45B083; --c-praxis: #CF962F; --c-steuer: #8F78EA; --c-vorsorge: #3FA5C6; --c-haus: #DE7850; --c-konto: #6495DC; --c-todo: #D8719A; --c-abw: #DDAA48; --c-neutral: #8B9593;
+  --ton: 17%; --kompass: #0F3A3E; --kompass-2: #18525A;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #101314; --surface: #1A1E20; --surface-2: #262B2E; --surface-3: #343B3E; --line: #282E31; --grid: #282E31; --ink: #EFEBE4; --ink-2: #CFC9C1; --ink-3: #ACA69E;
+    --c-geld: #45B083; --c-praxis: #CF962F; --c-steuer: #8F78EA; --c-vorsorge: #3FA5C6; --c-haus: #DE7850; --c-konto: #6495DC; --c-todo: #D8719A; --c-abw: #DDAA48; --c-neutral: #8B9593;
+    --ton: 17%; --kompass: #0F3A3E; --kompass-2: #18525A;
+  }
+}
+:root[data-theme="dark"] { --ink: #EFEBE4; --ink-2: #CFC9C1; --ink-3: #ACA69E; }
+:root[data-farbe="dezent"] { --ton: 0%; }
+/* Alte Namen zeigen auf die neuen Farben (gilt für Diagramme und Balken) */
+html:root:root:root { --teil-kosten: var(--c-praxis); --teil-steuer: var(--c-steuer); --teil-vorsorge: var(--c-vorsorge); --teil-bleibt: var(--c-geld); --haus: var(--c-geld); --teil-ruecklage: color-mix(in oklab, var(--c-steuer) 45%, var(--surface));
+  --haus-soft: color-mix(in oklab, var(--c-geld) 22%, var(--surface)); --series-1: var(--c-konto); --series-2: var(--c-praxis); --series-3: var(--c-geld); --series-4: var(--c-steuer); }
+
+.b-geld, [data-farbe="geld"] { --b: var(--c-geld); } .b-praxis, [data-farbe="praxis"] { --b: var(--c-praxis); } .b-steuer, [data-farbe="steuer"] { --b: var(--c-steuer); }
+.b-vorsorge, [data-farbe="vorsorge"] { --b: var(--c-vorsorge); } .b-haus, [data-farbe="haus"] { --b: var(--c-haus); } .b-konto, [data-farbe="konto"] { --b: var(--c-konto); }
+.b-todo, [data-farbe="todo"] { --b: var(--c-todo); } .b-abw, [data-farbe="abw"] { --b: var(--c-abw); } .b-neutral { --b: var(--c-neutral); } .b-leer { --b: var(--warn); }
+
+/* Beschriftungen in normaler Schreibweise, in der Farbe ihres Bereichs */
+.frage, .card.hero > .khead h2 { font-size: 14px; font-weight: 650; letter-spacing: 0; text-transform: none; color: color-mix(in oklab, var(--b, var(--ink-3)) 55%, var(--ink)); }
+.card[class*=" b-"], .card.hero, .antworten .card.hero { background: color-mix(in oklab, var(--b, var(--accent)) var(--ton), var(--surface)); }
+.card[class*=" b-"] { --surface-2: color-mix(in oklab, var(--b) 12%, color-mix(in oklab, var(--ink) 9%, var(--surface))); --surface-3: color-mix(in oklab, var(--b) 20%, color-mix(in oklab, var(--ink) 14%, var(--surface))); --line: color-mix(in oklab, var(--ink) 11%, transparent); }
+:root[data-farbe="dezent"] .card.hero { background: var(--surface); }
+.card.hero .tile, .card.hero .stats > div, .card.hero .pills span { background: color-mix(in oklab, var(--surface) 62%, transparent); }
+.card.hero .seg, .card.hero .jahrchips button { background: color-mix(in oklab, var(--surface) 62%, transparent); }
+.card.hero .jahrchips button[aria-pressed="true"] { background: var(--surface); box-shadow: inset 0 0 0 2px var(--b, var(--accent)); }
+.card.hero .qbar, .card.hero .kursbar { background: color-mix(in oklab, var(--b, var(--ink)) 22%, var(--surface)); }
+.qbar, .card.hero .qbar { height: 9px; border-radius: 5px; } summary .qbar { height: 7px; }
+.qbar i, .kursbar i { background: var(--b, var(--c-geld)); border-radius: 5px; }
+.haken, .rhaken { background: var(--c-geld); color: #fff; }
+:root[data-theme="dim"] .haken, :root[data-theme="dark"] .haken { color: #10201A; }
+.neg { color: var(--ink); } .rest.neg, .gross .neg, .lpstufe .neg { color: var(--bad); }
+.k-kurs { --b: var(--c-geld); } .k-steuer { --b: var(--c-steuer); } .k-termine { --b: var(--c-konto); } .k-monat, .k-wohin { --b: var(--c-geld); } .k-fixkosten { --b: var(--c-praxis); } .k-bleibt { --b: var(--c-geld); } .k-details, .k-zuordnen { --b: var(--c-konto); }
+.antworten .k-kurs, .antworten .k-steuer { background: color-mix(in oklab, var(--b) var(--ton), var(--surface)); }
+.termin.steuer .tdatum { background: color-mix(in oklab, var(--c-steuer) 24%, var(--surface)); } .termin.ein .tdatum { background: color-mix(in oklab, var(--c-geld) 24%, var(--surface)); }
+
+/* Zusammengehörige Klappkarten bilden einen Block */
+#main > details.mehr.card { margin-bottom: 3px; border-radius: 7px; }
+#main > :not(details.card) + details.mehr.card { border-top-left-radius: var(--r-karte); border-top-right-radius: var(--r-karte); }
+#main > details.mehr.card:not(:has(+ details.mehr.card)) { border-bottom-left-radius: var(--r-karte); border-bottom-right-radius: var(--r-karte); margin-bottom: 16px; }
+details.mehr.card[open] > summary { color: color-mix(in oklab, var(--b, var(--ink)) 50%, var(--ink)); }
+
+/* Kompass */
+.kompass { margin: 0 0 12px; padding: 18px 16px 14px; border-radius: 28px; color: #fff; background: radial-gradient(120% 130% at 18% 12%, var(--kompass-2), var(--kompass) 62%); }
+.koben { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 16px; align-items: center; }
+.krose { border: 0; background: none; padding: 0; width: 148px; height: 148px; cursor: pointer; border-radius: 50%; }
+.krose svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kinnen { fill: rgba(255, 255, 255, .09); } .kstrich { stroke: rgba(255, 255, 255, .38); stroke-width: 1.4; }
+.ksektor { fill: none; stroke: color-mix(in oklab, var(--b) 72%, white); stroke-width: 15; transition: d .3s; }
+.ksektor.offen { stroke: rgba(255, 255, 255, .24); stroke-dasharray: 4 4; }
+.ksektor.los, .ksektor.tipp { stroke-width: 19; }
+.kstern { fill: rgba(255, 255, 255, .35); } .kstern.an { fill: #FFD978; }
+.knadel { transform-origin: 80px 80px; transform: rotate(calc(var(--w, 0deg) + var(--d, 0deg))); transition: transform 1.5s cubic-bezier(.2, 1.35, .35, 1); }
+.knadel .n1 { fill: #fff; } .knadel .n2 { fill: rgba(255, 255, 255, .36); } .knadel circle { fill: var(--kompass); }
+body.start .knadel { animation: einpendeln 1.9s cubic-bezier(.3, 0, .3, 1) both; }
+@keyframes einpendeln { 0% { transform: rotate(calc(var(--w) - 130deg)); } 38% { transform: rotate(calc(var(--w) + 34deg)); } 62% { transform: rotate(calc(var(--w) - 15deg)); } 82% { transform: rotate(calc(var(--w) + 6deg)); } 100% { transform: rotate(var(--w)); } }
+.ktext h1 { font-size: 25px; line-height: 1.14; margin: 0; text-wrap: balance; overflow-wrap: anywhere; hyphens: auto; } .ktext p { margin: 6px 0 0; color: rgba(255, 255, 255, .86); }
+.kompass .hstand { color: rgba(255, 255, 255, .82); line-height: 1.45; padding: 8px 0 0; } .kompass .hstand.alt { color: #FFD978; }
+.kfakt { margin: 12px 0 0; padding: 11px 14px; border-radius: 14px; background: rgba(255, 255, 255, .13); line-height: 1.42; } .kfakt[hidden] { display: none; }
+.kfakt.neu { animation: reinR .3s ease-out; }
+.kleiste { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; margin-top: 14px; }
+.kleiste button { border: 0; background: none; color: #fff; padding: 2px 0; font-size: 11.5px; font-weight: 550; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: 14px; }
+.kleiste i { position: relative; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in oklab, var(--b) 72%, white); color: #0C2527; transition: transform .15s; }
+.kleiste button:active i { transform: scale(.92); }
+.kleiste svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.kleiste .offen i { background: transparent; color: #fff; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .5); }
+.kleiste em { position: absolute; right: -4px; top: -4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 800 13px/1 var(--font); background: #FFD978; color: #3A2A00; box-shadow: 0 0 0 2.5px var(--kompass); }
+.kleiste em.kok { background: #fff; color: #14624A; } .kleiste em.kok svg { width: 13px; height: 13px; stroke-width: 4; }
+.kleiste .offen em { background: #fff; color: #1d3a3c; }
+.kompass button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.h-todos.blink { animation: blink 1.1s ease-out; } @keyframes blink { 30% { box-shadow: 0 0 0 4px var(--b); } }
+
+/* Balken, Bilder */
+.gb { height: 24px; border-radius: 9px; } .gb i { border-radius: 4px; } .gb i:first-child { border-top-left-radius: 9px; border-bottom-left-radius: 9px; } .gb i:last-of-type { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
+.gb em { top: -5px; bottom: -5px; width: 3px; margin-left: -1.5px; border-radius: 2px; box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--c-geld) var(--ton), var(--surface)); }
+.h-geld .rest { font-size: 28px; }
+.bild { max-width: 148px; }
+.bild .schatten { fill: var(--ink); opacity: .1; } .bild .glas { fill: color-mix(in oklab, var(--surface) 70%, transparent); stroke: none; }
+.bild .wasser path { fill: color-mix(in oklab, var(--c-steuer) 62%, var(--surface)); stroke: none; } .bild .wasser .welle { fill: var(--c-steuer); }
+.bild .kontur { stroke: color-mix(in oklab, var(--c-steuer) 35%, var(--ink-2)); } .bild .glanz { stroke: #fff; stroke-width: 4; opacity: .5; } .bild .ok { stroke: #fff; }
+.bild circle { stroke: none; } .bild .sonne { fill: #F6C04A; } .bild.winter .sonne { fill: #F3DDA2; }
+.bild path.boden { stroke: none; fill: color-mix(in oklab, #6DAE6B 62%, var(--surface)); } .bild.winter path.boden { fill: color-mix(in oklab, #DCEAF4 88%, var(--ink)); } .bild.herbst path.boden { fill: color-mix(in oklab, #B9A254 62%, var(--surface)); }
+.bild .stamm { stroke: #8B5E3C; stroke-width: 3.4; } .bild .krone { fill: #55A567; } .bild.winter .krone { fill: #BFD8E6; } .bild.fruehling .krone { fill: #EBA3BE; } .bild.herbst .krone { fill: #E08A3C; }
+.bild .plan { stroke: color-mix(in oklab, var(--c-haus) 45%, var(--ink-2)); fill: color-mix(in oklab, var(--surface) 45%, transparent); opacity: 1; }
+.bild .fund { fill: color-mix(in oklab, #8C8F93 80%, var(--ink)); } .bild .stein { fill: var(--c-haus); } .bild .dach { fill: color-mix(in oklab, var(--c-haus) 62%, #5A1F16); }
+.bild .tuer { fill: color-mix(in oklab, var(--c-haus) 40%, #3B1E14); } .bild .fenster { fill: #FFE3A1; } .bild .schnee circle { fill: #fff; stroke: none; } :root:not([data-theme]) .bild .schnee circle, :root[data-theme="light"] .bild .schnee circle { fill: #A9C8DD; }
+body.start .schnee circle { animation: schnei 2.4s ease-in both; } @keyframes schnei { from { transform: translateY(-26px); opacity: 0; } }
+.kwert { font-size: 21px; }
+.kkurve .fl { fill: var(--c-konto); } .kkurve .li { stroke: var(--c-konto); }
+.dzeile b { font-size: 15.5px; }
+
+/* Weg durchs Quartal */
+.weg { display: block; width: 100%; height: auto; margin: 2px 0 6px; overflow: visible; } .weg path { fill: none; }
+.weg .wbahn { stroke: var(--surface-3); stroke-width: 5; stroke-linecap: round; stroke-dasharray: .5 9; } .weg .wda { stroke: var(--b); stroke-width: 5; stroke-linecap: round; }
+.weg .wan { fill: var(--b); } .weg .whaken { stroke: var(--surface); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.weg .wzu { fill: var(--surface-3); } .weg .wjetzt { fill: var(--surface); stroke: var(--b); stroke-width: 4; }
+.weg .wfahne { stroke: var(--ink-2); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; fill: var(--surface-3); } .weg .wfahne.an { fill: var(--b); }
+.todo.fertig circle { fill: var(--c-geld); stroke: var(--c-geld); }
+
+/* Schätzfrage */
+.squest { font-size: 18px; font-weight: 600; line-height: 1.32; margin: 2px 0 10px; text-wrap: balance; }
+#schaetz-aus { display: block; font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: color-mix(in oklab, var(--b) 60%, var(--ink)); }
+#schaetz { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 0; background: none; touch-action: pan-y; cursor: pointer; }
+#schaetz::-webkit-slider-runnable-track { height: 14px; border-radius: 7px; background: linear-gradient(90deg, color-mix(in oklab, var(--b) 25%, var(--surface)), color-mix(in oklab, var(--b) 75%, var(--surface))); }
+#schaetz::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; margin-top: -9px; border-radius: 50%; background: var(--b); border: 4px solid #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .3); }
+.sloes { font-size: 17px; margin: 0 0 14px; } .sloes b { font-size: 30px; font-weight: 700; letter-spacing: -.02em; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.sbahn { position: relative; height: 24px; border-radius: 9px; background: var(--surface-2); margin: 8px 0 14px; } .sbahn i { display: block; height: 100%; border-radius: 9px; background: var(--b); animation: wachsen .8s cubic-bezier(.2,.8,.2,1) both; transform-origin: left; }
+.sbahn em { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--ink); }
+
+/* Abzeichen */
+.abz { flex: none; width: 56px !important; height: 56px !important; stroke-width: 1.9 !important; stroke: color-mix(in oklab, var(--b) 70%, var(--ink)) !important; fill: none !important; }
+.abz .agrund { fill: color-mix(in oklab, var(--b) 16%, var(--surface)); stroke: none; } .abz .aring { stroke: var(--surface-3); stroke-width: 3; } .abz .afort { stroke: var(--b); stroke-width: 4; stroke-linecap: round; }
+.abz.an { stroke: #fff !important; } .abz.an .agrund { fill: var(--b); } .abz.an .aring { stroke: color-mix(in oklab, var(--b) 55%, var(--surface)); }
+.abzliste { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.abzliste button { border: 0; background: var(--surface-2); border-radius: 18px; padding: 14px 6px 12px; text-align: center; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.abzliste .abz { width: 66px !important; height: 66px !important; } .abzliste b { font-size: 13px; font-weight: 600; line-height: 1.25; hyphens: auto; overflow-wrap: anywhere; } .abzliste small { font-size: 12px; color: var(--ink-3); line-height: 1.4; }
+.h-klein svg { stroke: color-mix(in oklab, var(--b) 75%, var(--ink)); }
+
+/* Planen und Leiste */
+.planzeile[class*=" b-"] > i { background: color-mix(in oklab, var(--b) 24%, var(--surface)); width: 46px; height: 46px; border-radius: 15px; } .planzeile[class*=" b-"] svg { color: color-mix(in oklab, var(--b) 72%, var(--ink)); }
+nav.tabs button[aria-current="page"] { color: var(--ink); background: color-mix(in oklab, var(--c-geld) 0%, var(--surface-2)); }
+nav.tabs button[aria-current="page"] svg { color: color-mix(in oklab, var(--c-vorsorge) 70%, var(--ink)); }
+
+/* Buchungen nach Tagen */
+.bkarte { padding: 4px 14px !important; }
+.blist li { grid-template-columns: 44px minmax(0, 1fr) 210px 120px; }
+.blist li.btag { display: block; padding: 16px 0 4px; border: 0; color: var(--ink-3); font-size: 13px; font-weight: 650; }
+.bicon { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: color-mix(in oklab, var(--b) 24%, var(--surface)); }
+.bicon svg { width: 22px; height: 22px; fill: none; stroke: color-mix(in oklab, var(--b) 72%, var(--ink)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.blist.waehlen li { grid-template-columns: 44px minmax(0, 1fr) 210px 120px; } .blist .d input[type=checkbox] { width: 24px; height: 24px; margin: 8px; }
+@media (max-width: 760px) {
+  .blist li, .blist.waehlen li { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "d t a" "d s s"; column-gap: 10px; row-gap: 0; padding: 10px 0; }
+  .blist li.btag { padding: 16px 0 2px; }
+  .blist .d { align-self: center; } .blist .t .what { display: none; }
+  .blist .s select { margin-left: -4px; width: auto; max-width: 100%; field-sizing: content; min-height: 30px; padding: 2px 22px 2px 0; border: 0; background-color: transparent; color: var(--ink-3); font-size: 13px; text-overflow: ellipsis; }
+  .blist .s select.leer { color: var(--ink); background: var(--warn-soft); padding-left: 10px; font-weight: 600; }
+}
+.blist .a { font-size: 15.5px; font-weight: 600; }
+.filters select, .filters input { background-color: var(--surface); border-color: transparent; }
+
+/* Rückblick: jede Karte in ihrer Farbe */
+dialog.story[data-karte="0"] { --b: var(--c-geld); } dialog.story[data-karte="1"] { --b: var(--c-praxis); } dialog.story[data-karte="2"] { --b: var(--c-konto); } dialog.story[data-karte="3"] { --b: var(--c-haus); } dialog.story[data-karte="4"] { --b: var(--c-todo); }
+dialog.story { background: color-mix(in oklab, var(--b) 30%, var(--surface)); transition: background .35s; }
+.skarte, .skarte.s0, .skarte.s1, .skarte.s2, .skarte.s3, .skarte.s4 { background: color-mix(in oklab, var(--surface) 72%, transparent); }
+.sbar i { background: color-mix(in oklab, var(--ink) 20%, transparent); } .sfrage { font-weight: 650; color: color-mix(in oklab, var(--b) 55%, var(--ink)); }
+.sbalken > div > div { background: color-mix(in oklab, var(--ink) 10%, transparent); }
+.mtitel { font-size: 17px; }
+@media (max-width: 380px) { .koben { grid-template-columns: 120px minmax(0, 1fr); gap: 12px; } .krose { width: 120px; height: 120px; } .ktext h1 { font-size: 22px; } }
+@media (min-width: 900px) { .kompass { max-width: 760px; padding: 24px; } .koben { grid-template-columns: 180px 1fr; } .krose { width: 180px; height: 180px; } .ktext h1 { font-size: 32px; } }
+
+/* Blätter tragen oben die Farbe ihres Bereichs */
+dialog.blatt[data-farbe] { background: linear-gradient(color-mix(in oklab, var(--b) calc(var(--ton) * 1.7), var(--surface)), var(--surface) 170px); }
+dialog.blatt .dhead { border-bottom: 0; padding-bottom: 6px; } dialog.blatt .dhead h2 { font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+dialog.blatt .blattgriff { background: color-mix(in oklab, var(--ink) 25%, transparent); }
+.haken, .rhaken { background: color-mix(in oklab, var(--c-geld) 84%, black); } :root[data-theme="dim"] .haken, :root[data-theme="dark"] .haken, :root[data-theme="dim"] .rhaken, :root[data-theme="dark"] .rhaken { background: var(--c-geld); color: #10201A; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .haken, :root:not([data-theme]) .rhaken { background: var(--c-geld); color: #10201A; } }
+.card[class*=" b-"] .seg button:not([aria-pressed="true"]) { color: var(--ink-2); }

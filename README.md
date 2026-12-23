@@ -127,3 +127,17 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 ## 2.3.0 – Meilensteine selbst eintragen
 - Die App vergibt keine Meilensteine mehr. Sie schlägt welche vor (Geldmarkt-ETF, Aktien-ETF, Quartal, Steuer, Immobilie); erreicht ist einer erst mit eigenem Datum und, wenn es passt, Betrag. Eigene Meilensteine sind möglich, Vorschläge lassen sich ausblenden. Früher automatisch vergebene werden entfernt.
 - Fortschrittsbalken und Haus richten sich nach dem selbst eingetragenen Stand (Geldmarkt-ETF, Aktien-ETF), nicht nach Planwerten.
+
+## 2.4.0 – Farbe, Kompass und eine gründliche Prüfung
+**Neu**
+- Jeder Bereich hat seine Farbe (Konto blau, Praxis ocker, Steuer violett, Vorsorge türkis, Haus ziegelrot, To-dos rosa, Einnahmen grün). Praxis, Steuer und Vorsorge sind auf Farbfehlsichtigkeit geprüft; Farbe steht nie ohne Wort oder Zeichen. Umschaltbar auf „Dezent“.
+- Kompass auf der Startseite: Fünf Bereiche auf einen Blick, die Nadel zeigt auf das Wichtigste. Antippen zeigt Wissenswertes aus den eigenen Zahlen.
+- Schätzfrage, Haus mit Garten (Jahreszeiten, Baum wächst mit jeder Umbuchung), To-dos als Weg, Meilensteine als Sammlung. Bewusst ohne Punkte und Serien.
+- Buchungen nach Tagen gruppiert, mit Symbol je Gruppe.
+
+**Behoben**
+- Prognose zu Jahresbeginn: Vorjahr und zuletzt gezahlte Pflichtbeiträge fließen ein (vorher 0 € oder stark verzerrt). Anschaffungen werden nicht mehr hochgerechnet.
+- Steuer 2027 mit dem geltenden Tarif statt mit pauschal angehobenen Grenzen; Fortschreibung erst ab 2028.
+- Einlesen prüft, ob es wirklich eine Finanzkompass-Sicherung ist. „Alle Daten löschen“ entfernt auch die Zwischenstände.
+- „Alles im Lot“ erscheint nicht mehr, wenn das Konto ins Minus liefe oder die Umsätze veraltet sind.
+
