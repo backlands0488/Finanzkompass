@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.2.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -139,7 +139,7 @@
   // Seite „Heute“: eingetippte Kontostände, Schwellen, To-dos und Umbuchungen
   function heuteStandard() {
     return { start: isoHeute(), konto: { wert: 0, am: '' }, tagesgeld: { wert: 0, am: '' }, puffer: 0, steuerRate: 0, nachzahlung: '',
-      schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], msStart: false, dauer: [], dauerAus: false };
+      schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], msStart: false, dauer: [], dauerAus: false, abbuchungAus: {} };
   }
   function ekStandard() {
     return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
@@ -1057,7 +1057,7 @@
     return '<div class="card k-kurs halb tippbar" data-act="karte-blatt" data-k="kurs" role="button" tabindex="0" aria-label="Kurs im Detail">' + h + '</div>';
   }
   function karteBlattInhalt(k) {
-    var B = { 'h-monat': blattMonat, 'h-abw': blattAbw, 'h-steuer': blattSteuer, 'h-ek': blattEk, 'h-stand': blattStand, 'h-umb': blattUmb, 'h-meilen': blattMeilen, 'h-dauer': blattDauer, 'h-dauer1': blattDauer1 };
+    var B = { 'h-monat': blattMonat, 'h-abw': blattAbw, 'h-steuer': blattSteuer, 'h-ek': blattEk, 'h-stand': blattStand, 'h-umb': blattUmb, 'h-meilen': blattMeilen, 'h-dauer': blattDauer, 'h-dauer1': blattDauer1, 'h-abb': blattAbbuchung };
     if (B[k]) return B[k]();
     var A = auswertung(ui.jahr);
     return k === 'steuer' ? antwortSteuer(A) : antwortKurs(A);
@@ -1352,7 +1352,7 @@
     // Erwartete Zahlungen aus regelmäßigen Buchungen (nächste 35 Tage)
     var grenze = Date.now() + 35 * 864e5, erwartet = {};
     wiederkehrend().forEach(function (x) {
-      if (!x.naechst || x.naechst > grenze || dauerDeckt(x)) return;
+      if (!x.naechst || x.naechst > grenze || dauerDeckt(x) || stromWeg(x)) return;
       var d = new Date(x.naechst), iso = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
       // gleicher Partner am gleichen Tag → eine Zeile (z. B. KVN Restzahlung + TI-Pauschale)
       var k = iso + '|' + x.name, e = erwartet[k];
@@ -1559,7 +1559,7 @@
       var mo = monatsReihe(), ref = letzteBuchung(); if (!mo.length) return [];
       var hinterlegt = Heute.dauerPruefen({ auftraege: D.heute.dauer, buchungen: D.buchungen, von: mo[mo.length - 1].monat + '-01', ref: ref });
       return hinterlegt.concat(Heute.abweichungen({
-        buchungen: D.buchungen, stroeme: wiederkehrend().filter(function (s) { return !dauerDeckt(s); }), monate: mo, ref: ref, von: mo[mo.length - 1].monat + '-01',
+        buchungen: D.buchungen, stroeme: wiederkehrend().filter(function (s) { return !dauerDeckt(s) && !stromWeg(s); }), monate: mo, ref: ref, von: mo[mo.length - 1].monat + '-01',
         prozent: nz(D.heute.schwelleP) || 0.25, euro: nz(D.heute.schwelleE) || 50, gross: nz(D.heute.gross) || 200,
         gruppe: gruppe, partner: partnerName, schluessel: partnerSchluessel, passt: schluesselPasst,
         eigeneRechnung: function (b) { return RE_RECHNUNG.test(String(b.text || '')) || istPatientenzahlung(b); }
@@ -1660,6 +1660,19 @@
   function betragText(x) { return Math.abs(x % 1) < 0.005 ? eur(x) : eur(x, 2); }
   // Erkannte Zahlungsreihen, die ein hinterlegter Dauerauftrag schon abdeckt
   function dauerDeckt(s) { return s.proMonat < 0 && D.heute.dauer.some(function (a) { return a.kat && a.kat === s.kat; }); }
+  // Lastschriften, die die App aus mindestens drei gleichmäßigen Buchungen erkennt (z. B. Software, Versorgungswerk, Telefon)
+  function abbuchungKey(s) { return s.kat + '|' + partnerSchluessel(s.name) + '|' + s.schritt; }
+  function abbuchungenAlle() { return wiederkehrend().filter(function (s) { return s.proMonat < 0 && s.typisch !== null && (s.gruppe === 'praxis_aus' || s.gruppe === 'vorsorge') && !dauerDeckt(s); }); }
+  function abbuchungen() { return abbuchungenAlle().filter(function (s) { return !D.heute.abbuchungAus[abbuchungKey(s)]; }); }
+  function stromWeg(s) { return s.proMonat < 0 && !!D.heute.abbuchungAus[abbuchungKey(s)]; }
+  function stromTermine(s, von, bis) {
+    var l = [];
+    for (var a = s.a + s.schritt, n = 0; n < 36; a += s.schritt, n++) {
+      var d = lageDatum(a, s.o), am = Heute.iso(d); if (am > bis) break;
+      if (am >= von) l.push({ am: am, betrag: d.getTime() === s.naechst || s.basis === null ? s.typisch : s.basis, name: s.name, key: abbuchungKey(s) });
+    }
+    return l;
+  }
   function dauerPosten(von, bis) {
     var l = [];
     D.heute.dauer.forEach(function (a) { Heute.dauerTermine(a, von, bis).forEach(function (t) { l.push({ am: t.am, betrag: -t.betrag, name: a.name, fest: true }); }); });
@@ -1669,21 +1682,26 @@
     return merke('konto', function () {
       var H = D.heute, heute = isoHeute(), bis = Heute.plusTage(heute, 40), an = !!H.konto.am, von = an ? H.konto.am : heute, l = dauerPosten(von, bis);
       wiederkehrend().forEach(function (s) {
-        if (dauerDeckt(s) || s.typisch === null || s.kat === 'ausfall' || s.kat === 'privat' || ['praxis_ein', 'praxis_aus', 'vorsorge'].indexOf(s.gruppe) < 0) return;
-        for (var a = s.a + s.schritt, n = 0; n < 36; a += s.schritt, n++) {
-          var d = lageDatum(a, s.o), am = Heute.iso(d); if (am > bis) break;
-          l.push({ am: am, betrag: d.getTime() === s.naechst ? s.typisch : s.basis === null ? s.typisch : s.basis, name: s.name });
-        }
+        if (dauerDeckt(s) || stromWeg(s) || s.typisch === null || s.kat === 'ausfall' || s.kat === 'privat' || ['praxis_ein', 'praxis_aus', 'vorsorge'].indexOf(s.gruppe) < 0) return;
+        l = l.concat(stromTermine(s, '', bis));
       });
       return { an: an, bis: bis, alt: an ? Heute.tageZwischen(H.konto.am, heute) : 0, v: Heute.kontoVorschau({ stand: nz(H.konto.wert), standAm: von, heute: heute, bis: bis, posten: l }) };
     });
   }
-  function dauerNaechste(n) { var heute = isoHeute(); return dauerPosten(heute, Heute.plusTage(heute, 400)).sort(function (a, b) { return a.am < b.am ? -1 : a.am > b.am ? 1 : a.betrag - b.betrag; }).slice(0, n); }
+  // Die nächsten Abgänge: ab 100 € einzeln, Kleineres bis zum letzten gezeigten Termin als Summe
+  function dauerNaechste(n) {
+    var heute = isoHeute(), bis = Heute.plusTage(heute, 100), l = dauerPosten(heute, bis);
+    abbuchungen().forEach(function (s) { l = l.concat(stromTermine(s, heute, bis)); });
+    l.sort(function (a, b) { return a.am < b.am ? -1 : a.am > b.am ? 1 : a.betrag - b.betrag; });
+    var gross = l.filter(function (x) { return x.betrag <= -100 || x.fest; }).slice(0, n), ende = gross.length ? gross[gross.length - 1].am : bis;
+    var klein = l.filter(function (x) { return x.betrag > -100 && !x.fest && x.am <= ende; });
+    return { gross: gross, klein: klein.reduce(function (s, x) { return s + x.betrag; }, 0), n: klein.length, ende: ende };
+  }
   function dauerZeile(x, cls) { return '<div class="dzeile' + (cls || '') + '"><span class="dtag">' + tagKurz(x.am) + '</span><span>' + esc(x.name) + '</span><b' + (x.betrag > 0 ? ' class="pos"' : '') + '>' + (x.betrag > 0 ? '+' : '−') + eur(Math.abs(x.betrag)) + '</b></div>'; }
   function karteDauer() {
     var H = D.heute;
-    if (!H.dauer.length) return H.dauerAus ? '' : '<div class="card breit"><div class="frage">Daueraufträge</div><p class="satz">Hinterlege sie einmal, dann siehst du, was als Nächstes abgeht und ob das Geld reicht.</p><div class="btns"><button class="btn" data-act="h-blatt" data-k="dauer">Hinterlegen</button><button class="btn" data-act="dauer-aus">Nicht nötig</button></div></div>';
-    var K = kontoLage(), t = K.v.tief, h = '<div class="card breit tippbar h-dauer" data-act="h-blatt" data-k="dauer" role="button" tabindex="0" aria-label="Daueraufträge und Kontostand im Detail"><div class="frage">Als Nächstes vom Geschäftskonto</div>' + dauerNaechste(3).map(function (x) { return dauerZeile(x); }).join('');
+    if (!H.dauer.length && (H.dauerAus || !abbuchungen().length)) return H.dauerAus ? '' : '<div class="card breit"><div class="frage">Daueraufträge</div><p class="satz">Hinterlege sie einmal, dann siehst du, was als Nächstes abgeht und ob das Geld reicht.</p><div class="btns"><button class="btn" data-act="h-blatt" data-k="dauer">Hinterlegen</button><button class="btn" data-act="dauer-aus">Nicht nötig</button></div></div>';
+    var N = dauerNaechste(4), K = kontoLage(), t = K.v.tief, h = '<div class="card breit tippbar h-dauer" data-act="h-blatt" data-k="dauer" role="button" tabindex="0" aria-label="Daueraufträge und Kontostand im Detail"><div class="frage">Als Nächstes vom Geschäftskonto</div>' + N.gross.map(function (x) { return dauerZeile(x); }).join('') + (N.n ? '<div class="dzeile geschaetzt"><span class="dtag">bis ' + tagKurz(N.ende) + '</span><span>' + N.n + (N.n === 1 ? ' kleinere Abbuchung' : ' kleinere Abbuchungen') + '</span><b>−' + eur(-N.klein) + '</b></div>' : '');
     h += '<p class="dfuss' + (K.an && K.alt <= 35 && t.saldo < 0 ? ' warnt' : '') + '">' + (!K.an ? 'Für die Vorschau fehlt noch der Kontostand.' : K.alt > 35 ? 'Dein Kontostand ist ' + K.alt + ' Tage alt. Tippe ihn neu ein, dann rechnet die App voraus.' : t.saldo < 0 ? 'Am ' + tagKurz(t.am) + ' fehlen voraussichtlich <b>' + eur(-t.saldo) + '</b>.' : '<span class="haken">✓</span> Es reicht: tiefster Stand ≈ <b>' + eur(Math.round(t.saldo / 100) * 100) + '</b> am ' + tagKurz(t.am)) + '</p>';
     return h + '</div>';
   }
@@ -1701,11 +1719,29 @@
       return '<button class="planzeile" data-act="dauer-auf" data-k="' + esc(a.id) + '"><span style="flex:1"><b>' + esc(a.name) + '</b><small>' + (n ? 'nächste ' + tagKurz(n.am) : 'keine Ausführung') + (+a.monate > 1 ? ' · ' + (DAUER_MONATE.filter(function (m) { return m[0] === +a.monate; })[0] || ['', ''])[1] : '') + (x && x.ab > heute ? ' · ab ' + tagKurz(x.ab) + ' ' + betragText(x.betrag) : '') + '</small></span><b>' + betragText(n ? n.betrag : +a.betrag) + '</b></button>';
     }).join('');
   }
+  function abbuchungListe() {
+    var heute = isoHeute(), l = abbuchungen(), weg = abbuchungenAlle().filter(function (s) { return D.heute.abbuchungAus[abbuchungKey(s)]; });
+    if (!l.length && !weg.length) return '';
+    var h = '<h3>Erkannte Abbuchungen · ' + eur(-l.reduce(function (x, s) { return x + s.typisch / s.schritt; }, 0)) + ' im Monat</h3><div class="dliste">' + l.map(function (s) {
+      var n = stromTermine(s, heute, Heute.plusTage(heute, 400))[0];
+      return '<button class="planzeile" data-act="abb-auf" data-k="' + esc(abbuchungKey(s)) + '"><span style="flex:1"><b>' + esc(s.name) + '</b><small>' + (n ? 'nächste um den ' + tagKurz(n.am) : '') + (s.schritt > 1 ? ' · ' + s.rhythmus : '') + '</small></span><b>' + betragText(-s.typisch) + '</b></button>';
+    }).join('') + '</div>';
+    if (weg.length) h += '<details class="mehr innen"><summary><span>Nicht eingeplant (' + weg.length + ')</span></summary><div class="mehrinhalt">' + weg.map(function (s) { return '<div class="abw weg"><div class="abwtext"><b>' + esc(s.name) + '</b><small>' + betragText(-s.typisch) + ' ' + s.rhythmus + '</small></div><button class="btn small" data-act="abb-an" data-k="' + esc(abbuchungKey(s)) + '">Einplanen</button></div>'; }).join('') + '</div></details>';
+    return h + '<p class="muted small">Erkannt aus mindestens drei gleichmäßigen Buchungen. Mit jedem Import passt die App sie an.</p>';
+  }
+  function blattAbbuchung() {
+    var s = abbuchungenAlle().filter(function (x) { return abbuchungKey(x) === ui.abbKey; })[0]; if (!s) return blattDauer();
+    var n = stromTermine(s, isoHeute(), Heute.plusTage(isoHeute(), 400))[0];
+    return '<p class="satz gr"><b>' + esc(s.name) + '</b><br>' + betragText(-s.typisch) + ' ' + s.rhythmus + (n ? ', nächste um den ' + tagKurz(n.am) : '') + '</p><p class="muted small">' + esc(katName(s.kat)) + (s.notiz && /Beitrag/.test(s.notiz) ? ' · ' + esc(s.notiz) : '') + '</p>' +
+      '<h3>Bisher abgebucht</h3><div class="zliste">' + s.ereignisse.slice(-6).reverse().map(function (e) { return '<div class="zrow"><span>' + datumDE(e.datum) + '</span><b>' + betragText(-e.betrag) + '</b></div>'; }).join('') + '</div>' +
+      '<p class="muted small">Fehlt eine Abbuchung oder weicht sie deutlich ab, meldet es die App nach dem Import (ab ' + eur(nz(D.heute.schwelleE) || 50) + ').</p>' +
+      '<div class="btns"><button class="btn primary" data-act="h-blatt" data-k="dauer">Fertig</button><button class="btn" data-act="abb-weg" data-k="' + esc(ui.abbKey) + '">Gekündigt – nicht mehr einplanen</button></div>';
+  }
   function dauerForm() {
-    return '<h3>Hinzufügen</h3><form data-form="dauer"><textarea id="dauer-text" rows="3" placeholder="01.02. Miete 500 €&#10;07.02. Gehalt 1.000 €, ab 07.05. 1.200 €" aria-label="Daueraufträge, je Zeile einer: Datum, Name, Betrag"></textarea><p class="muted small">Je Zeile: nächste Ausführung, Name, Betrag. Eine geplante Änderung kommt hinter „ab“. IBAN und Vertragsnummern gehören nicht hierher.</p><div class="btns"><button class="btn primary" type="submit">Hinzufügen</button></div></form>';
+    return '<form data-form="dauer"><textarea id="dauer-text" rows="3" placeholder="01.02. Miete 500 €&#10;07.02. Gehalt 1.000 €, ab 07.05. 1.200 €" aria-label="Daueraufträge, je Zeile einer: Datum, Name, Betrag"></textarea><p class="muted small">Je Zeile: nächste Ausführung, Name, Betrag. Eine geplante Änderung kommt hinter „ab“. IBAN und Vertragsnummern gehören nicht hierher.</p><div class="btns"><button class="btn primary" type="submit">Hinzufügen</button></div></form>';
   }
   function blattDauer() {
-    var H = D.heute; if (!H.dauer.length) return dauerForm();
+    var H = D.heute; if (!H.dauer.length && !abbuchungenAlle().length) return dauerForm();
     var K = kontoLage(), t = K.v.tief, h = '';
     if (K.an) {
       h += '<p class="satz gr">' + (t.saldo < 0 ? '<b>Es wird eng.</b> Am ' + tagKurz(t.am) + ' fehlen etwa ' + eur(-t.saldo) + '.' : '<span class="haken">✓</span> <b>Es reicht.</b> Am tiefsten steht das Konto am ' + tagKurz(t.am) + ' mit etwa ' + eur(t.saldo) + '.') + '</p>' + kontoKurve(K);
@@ -1714,7 +1750,8 @@
     h += '<div class="fzgruppe">' + standFeld('heute.konto.wert', H.konto, 'Geschäftskonto', 'heutiger Stand') + '</div>';
     if (K.an) h += '<details class="mehr innen" data-auf="h-bew"' + (ui.offen['h-bew'] ? ' open' : '') + '><summary><span>Alle Bewegungen bis ' + tagKurz(K.bis) + '</span></summary><div class="mehrinhalt">' + K.v.verlauf.map(function (x) { return dauerZeile(x, x.fest ? '' : ' geschaetzt'); }).join('') + '<p class="muted small">Blasse Zeilen sind aus früheren Buchungen geschätzt. Nicht enthalten: die Restzahlung der KV, Honorare von Patient·innen, die Steuer-Vorauszahlung (kommt vom Tagesgeld) und die Umbuchung ins Eigenkapital.</p></div></details>';
     var m = H.dauer.reduce(function (s, a) { return s + Heute.dauerBetrag(a, isoHeute()) / Math.max(1, +a.monate || 1); }, 0);
-    return h + '<h3>Daueraufträge · ' + eur(m) + ' im Monat</h3><div class="dliste">' + dauerListe() + '</div>' + dauerForm();
+    return h + (H.dauer.length ? '<h3>Daueraufträge · ' + eur(m) + ' im Monat</h3><div class="dliste">' + dauerListe() + '</div>' : '') + abbuchungListe() +
+      '<details class="mehr innen" data-auf="h-dneu"' + (ui.offen['h-dneu'] || !H.dauer.length ? ' open' : '') + '><summary><span>Dauerauftrag hinzufügen</span></summary><div class="mehrinhalt">' + dauerForm() + '</div></details>';
   }
   function blattDauer1() {
     var i = D.heute.dauer.map(function (a) { return a.id; }).indexOf(ui.dauerId), a = D.heute.dauer[i]; if (!a) return blattDauer();
@@ -1935,7 +1972,7 @@
   }
 
   // ---------------------------------------------------------------- Blätter der Seite „Heute“
-  var BLATT_TITEL = { steuer: 'Steuerrücklage', kurs: 'Kurs', 'h-monat': 'Rein und raus', 'h-abw': 'Anders als sonst', 'h-steuer': 'Lege ich genug zurück?', 'h-ek': 'Eigenkapital', 'h-stand': 'Kontostände', 'h-umb': 'Überschuss umbuchen', 'h-meilen': 'Meilensteine', 'h-dauer': 'Geschäftskonto', 'h-dauer1': 'Dauerauftrag' };
+  var BLATT_TITEL = { steuer: 'Steuerrücklage', kurs: 'Kurs', 'h-monat': 'Rein und raus', 'h-abw': 'Anders als sonst', 'h-steuer': 'Lege ich genug zurück?', 'h-ek': 'Eigenkapital', 'h-stand': 'Kontostände', 'h-umb': 'Überschuss umbuchen', 'h-meilen': 'Meilensteine', 'h-dauer': 'Geschäftskonto', 'h-dauer1': 'Dauerauftrag', 'h-abb': 'Abbuchung' };
   function hBlatt(k) { if (k === 'monat') ui.hMonat = null; karteBlatt('h-' + k); }
   function standFeld(pfad, o, label, hilfe) { return '<label class="fz"><span>' + label + '<small>' + (o.am ? 'Stand ' + tagKurz(o.am) : hilfe) + '</small></span><input type="number" step="any" inputmode="decimal" data-bind="' + pfad + '" value="' + (o.am ? o.wert : '') + '" placeholder="€"></label>'; }
   function standFelder() {
@@ -3455,7 +3492,10 @@
       }
       case 'dauer-aus': D.heute.dauerAus = true; save(); toast('Du findest sie unter Einstellungen → Heute-Seite.'); break;
       case 'dauer-auf': ui.dauerId = a.dataset.k; hBlatt('dauer1'); break;
-      case 'dauer-weg': D.heute.dauer = D.heute.dauer.filter(function (x) { return x.id !== a.dataset.k; }); hBlatt('dauer'); save(); break;
+      case 'dauer-weg': D.heute.dauer = D.heute.dauer.filter(function (x) { return x.id !== a.dataset.k; }); speicherStand++; hBlatt('dauer'); save(); break;
+      case 'abb-auf': ui.abbKey = a.dataset.k; hBlatt('abb'); break;
+      case 'abb-weg': D.heute.abbuchungAus[a.dataset.k] = isoHeute(); speicherStand++; hBlatt('dauer'); save(); break;
+      case 'abb-an': delete D.heute.abbuchungAus[a.dataset.k]; save(); break;
       case 'stand-gleich': D.heute.konto.am = D.heute.tagesgeld.am = isoHeute(); save(); break;
       case 'umb-ok': umbuchungEintragen(); break;
       case 'todo-ab': todoAbhaken(a.dataset.k, a); break;

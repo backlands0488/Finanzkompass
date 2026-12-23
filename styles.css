@@ -978,10 +978,10 @@ details.lpstufe p { margin: 8px 0 12px; }
 
 /* Daueraufträge und Vorschau des Geschäftskontos (2.1) */
 .h-dauer.tippbar { display: block; text-align: left; }
-.dzeile { display: grid; grid-template-columns: 62px 1fr auto; gap: 10px; align-items: baseline; padding: 9px 0; }
+.dzeile { display: grid; grid-template-columns: 74px 1fr auto; gap: 8px; align-items: baseline; padding: 9px 0; }
 .dzeile + .dzeile { border-top: 1px solid var(--line); }
 .dzeile > span { min-width: 0; overflow-wrap: anywhere; }
-.dzeile .dtag { color: var(--ink-3); font-size: var(--f-s); }
+.dzeile .dtag { white-space: nowrap; color: var(--ink-3); font-size: var(--f-s); }
 .dzeile b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .dzeile.geschaetzt > span:not(.dtag), .dzeile.geschaetzt b { color: var(--ink-2); font-weight: 400; }
 .dfuss { margin: 10px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--ink-2); }

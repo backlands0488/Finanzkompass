@@ -1,6 +1,6 @@
 /* Finanzkompass – Service Worker: App-Dateien offline verfügbar halten.
  * Daten werden hier nicht berührt; sie liegen im Browser-Speicher bzw. in der verbundenen Datei. */
-var CACHE = 'finanzkompass-2.1.0';
+var CACHE = 'finanzkompass-2.2.0';
 var DATEIEN = ['./', 'index.html', 'styles.css', 'app.js', 'steuer.js', 'vorsorge.js', 'heute.js', 'xlsx.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', function (e) {
