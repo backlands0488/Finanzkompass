@@ -185,7 +185,7 @@
   }
   var ZAHL = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?)\\s*(?:€|EUR|Euro)?';
   function zahl(t) { return parseFloat(t.replace(/\./g, '').replace(',', '.')); }
-  // „07.01. Gehalt 2.700 €, ab 07.02. 3.500 €“ → erste Ausführung, Name, Betrag und geplante Änderung
+  // „07.01. Gehalt 1.100 €, ab 07.02. 1.300 €“ → erste Ausführung, Name, Betrag und geplante Änderung
   function dauerLesen(zeile, heute) {
     var t = String(zeile || '').trim(), o = { folgeAb: '', folgeBetrag: 0 }, m;
     if ((m = new RegExp('[,;]?\\s*ab\\s+(\\d{1,2}\\.\\s?\\d{1,2}\\.(?:\\s?\\d{2,4})?)\\s*:?\\s*(?:auf\\s+)?' + ZAHL + '\\s*$', 'i').exec(t)) && m.index > 0) {
