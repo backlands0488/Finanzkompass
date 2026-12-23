@@ -112,3 +112,9 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **Ruhigere Bereiche:** KVN-Quartale eingeklappt; Altersvorsorge und Eigenkapital zeigen Ergebnis und Angaben in einer Karte; Formulare der Gesamtsicht hinter „ändern“; leere Planung ohne Null-Diagramm.
 - **Behoben:** Der Sparhinweis unter „Steuer“ berücksichtigt jetzt die eingetragene Rücklage.
 - Rechenkern `heute.js`, Prüffälle: `node tests/heute.test.js` (nur erfundene Daten).
+
+## 2.1.0 – Daueraufträge
+- **Hinterlegen:** je Zeile Datum der nächsten Ausführung, Name und Betrag, optional eine geplante Änderung („07.02. Gehalt 1.000 €, ab 07.05. 1.200 €“). Kontonummern und Vertragsnummern werden nicht erfasst.
+- **Heute → „Als Nächstes“:** die nächsten drei Ausführungen und der tiefste voraussichtliche Kontostand der nächsten 40 Tage. Das Blatt dahinter zeigt den Verlauf und alle Bewegungen (Daueraufträge fest, übrige aus früheren Buchungen geschätzt; ohne KV-Restzahlung, Patientenhonorare, Steuer-Vorauszahlung und Umbuchung).
+- **Abgleich beim Import:** Meldung, wenn eine Ausführung fehlt oder der Betrag nicht stimmt (Fenster: 2 Tage vor bis 6 Tage nach dem Termin). Genau passende Buchungen übernehmen die Kategorie des Dauerauftrags.
+- **Geplante Änderungen** erscheinen rechtzeitig als To-do.

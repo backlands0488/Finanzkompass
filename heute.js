@@ -125,7 +125,83 @@
     return { text: rest, faellig: f };
   }
 
-  var api = { iso: iso, plusTage: plusTage, tageZwischen: tageZwischen, median: median, quartal: quartal, quartalPlus: quartalPlus, quartalVon: quartalVon, quartalBis: quartalBis,
+  // ---------------------------------------------------------------- Daueraufträge
+  /* Auftrag: { id, name, betrag (positiv = geht ab), ab (erste Ausführung, JJJJ-MM-TT), monate (Abstand), kat, folgeAb, folgeBetrag } */
+  function plusMonate(s, n) {
+    var i = +s.slice(0, 4) * 12 + (+s.slice(5, 7) - 1) + n, y = Math.floor(i / 12), m = i % 12;
+    return y + '-' + pad(m + 1) + '-' + pad(Math.min(+s.slice(8, 10), new Date(y, m + 1, 0).getDate()));
+  }
+  function dauerBetrag(a, am) { return a.folgeAb && a.folgeBetrag > 0 && am >= a.folgeAb ? +a.folgeBetrag : +a.betrag; }
+  function dauerTermine(a, von, bis) {
+    var l = [], n = Math.max(1, +a.monate || 1);
+    if (!a.ab || !(+a.betrag > 0)) return l;
+    for (var i = 0; i < 1200; i += n) { var am = plusMonate(a.ab, i); if (am > bis) break; if (am >= von) l.push({ am: am, betrag: dauerBetrag(a, am) }); }
+    return l;
+  }
+  // Letzte Ausführung mit altem Betrag – danach lässt sich der Auftrag gefahrlos ändern
+  function dauerAenderung(a) {
+    if (!a.folgeAb || !(a.folgeBetrag > 0)) return null;
+    var vor = dauerTermine(a, a.ab, plusTage(a.folgeAb, -1)).pop(), neu = dauerTermine(a, a.folgeAb, plusTage(a.folgeAb, 370))[0];
+    if (!neu) return null;
+    var f = plusTage(neu.am, -7); if (vor && f <= vor.am) f = plusTage(vor.am, 1);
+    return { nach: vor ? vor.am : '', ab: neu.am, faellig: f, betrag: +a.folgeBetrag };
+  }
+  function imFenster(am, d) { return d >= plusTage(am, -2) && d <= plusTage(am, 6); } // Wochenenden und Feiertage verschieben die Buchung
+  /* Abgleich mit den Buchungen: zuerst genaue Beträge, danach gleiche Kategorie mit anderem Betrag */
+  function dauerPruefen(p) {
+    var faellig = [], benutzt = {}, liste = [];
+    p.auftraege.forEach(function (a) { dauerTermine(a, p.von, plusTage(p.ref, -6)).forEach(function (t) { faellig.push({ a: a, t: t }); }); });
+    var suche = function (x, passt) {
+      return p.buchungen.filter(function (b) { return b.betrag < 0 && !benutzt[b.id] && imFenster(x.t.am, b.datum) && passt(b); })
+        .sort(function (b, c) { return (b.kat === x.a.kat ? 0 : 1) - (c.kat === x.a.kat ? 0 : 1); })[0];
+    };
+    faellig.forEach(function (x) { x.b = suche(x, function (b) { return Math.abs(b.betrag + x.t.betrag) < 0.01; }); if (x.b) benutzt[x.b.id] = 1; });
+    faellig.forEach(function (x) {
+      if (x.b) return;
+      var b = suche(x, function (c) { return c.kat && c.kat === x.a.kat && Math.abs(-c.betrag - x.t.betrag) <= x.t.betrag * 0.6; });
+      if (b) benutzt[b.id] = 1;
+      liste.push({ art: b ? 'dauer-betrag' : 'dauer-fehlt', key: 'd|' + x.a.id + '|' + x.t.am, datum: b ? b.datum : x.t.am, name: x.a.name, kat: x.a.kat, ist: b ? b.betrag : 0, sonst: -x.t.betrag, wirkung: b ? Math.abs(b.betrag + x.t.betrag) : x.t.betrag, gut: false });
+    });
+    return liste;
+  }
+  // Kategorie für eine neue Buchung, wenn Betrag und Termin genau zu einem Dauerauftrag passen
+  function dauerKat(auftraege, b) {
+    if (!(b.betrag < 0)) return '';
+    var t = auftraege.filter(function (a) { return a.kat && dauerTermine(a, plusTage(b.datum, -6), plusTage(b.datum, 2)).some(function (x) { return Math.abs(x.betrag + b.betrag) < 0.01; }); });
+    return t.length === 1 ? t[0].kat : '';
+  }
+  /* Kontostand vorausrechnen: posten = [{ am, betrag, name }], nur Bewegungen nach dem eingetippten Stand */
+  function kontoVorschau(p) {
+    var l = p.posten.filter(function (x) { return x.am > p.standAm && x.am <= p.bis; }).sort(function (a, b) { return a.am < b.am ? -1 : a.am > b.am ? 1 : a.betrag - b.betrag; });
+    var saldo = p.stand, jetzt = p.stand, tief = null, v = [];
+    l.forEach(function (x) {
+      saldo = Math.round((saldo + x.betrag) * 100) / 100;
+      if (x.am <= p.heute) { jetzt = saldo; return; }
+      v.push({ am: x.am, betrag: x.betrag, name: x.name, saldo: saldo, fest: x.fest });
+      if (!tief || saldo < tief.saldo) tief = { am: x.am, saldo: saldo };
+    });
+    if (!tief || jetzt < tief.saldo) tief = { am: p.heute, saldo: jetzt };
+    return { jetzt: jetzt, ende: saldo, tief: tief, verlauf: v };
+  }
+  var ZAHL = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:,\\d{1,2})?)\\s*(?:€|EUR|Euro)?';
+  function zahl(t) { return parseFloat(t.replace(/\./g, '').replace(',', '.')); }
+  // „07.01. Gehalt 2.700 €, ab 07.02. 3.500 €“ → erste Ausführung, Name, Betrag und geplante Änderung
+  function dauerLesen(zeile, heute) {
+    var t = String(zeile || '').trim(), o = { folgeAb: '', folgeBetrag: 0 }, m;
+    if ((m = new RegExp('[,;]?\\s*ab\\s+(\\d{1,2}\\.\\s?\\d{1,2}\\.(?:\\s?\\d{2,4})?)\\s*:?\\s*(?:auf\\s+)?' + ZAHL + '\\s*$', 'i').exec(t)) && m.index > 0) {
+      var f = todoLesen(m[1] + ' x', heute); if (!f.faellig) return null;
+      o.folgeAb = f.faellig; o.folgeBetrag = zahl(m[2]); t = t.slice(0, m.index).trim();
+    }
+    if (!(m = new RegExp('\\s' + ZAHL + '\\s*$', 'i').exec(t))) return null;
+    o.betrag = zahl(m[1]);
+    var k = todoLesen(t.slice(0, m.index).replace(/[\s:–-]+$/, ''), heute);
+    if (!k || !k.faellig || !(o.betrag > 0)) return null;
+    o.name = k.text; o.ab = k.faellig;
+    if (o.folgeAb && o.folgeAb <= o.ab) { o.folgeAb = ''; o.folgeBetrag = 0; }
+    return o;
+  }
+
+  var api = { iso: iso, plusMonate: plusMonate, dauerTermine: dauerTermine, dauerBetrag: dauerBetrag, dauerAenderung: dauerAenderung, dauerPruefen: dauerPruefen, dauerKat: dauerKat, dauerLesen: dauerLesen, kontoVorschau: kontoVorschau, plusTage: plusTage, tageZwischen: tageZwischen, median: median, quartal: quartal, quartalPlus: quartalPlus, quartalVon: quartalVon, quartalBis: quartalBis,
     steuerVorschau: steuerVorschau, abweichungen: abweichungen, todoLesen: todoLesen };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Heute = api;
 })(typeof window !== 'undefined' ? window : this);

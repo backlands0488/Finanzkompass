@@ -45,5 +45,25 @@ ist('Datum', H.todoLesen('31.03. Antrag abschicken', '2026-12-22'), { text: 'Ant
 ist('Datum mit Jahr', H.todoLesen('- bis 7.1.27: Auftrag ändern', '2026-12-22'), { text: 'Auftrag ändern', faellig: '2027-01-07' });
 ist('ohne Datum', H.todoLesen('3.500 € prüfen', '2026-12-22'), { text: '3.500 € prüfen', faellig: '' });
 ist('kein echtes Datum', H.todoLesen('31.02. xyz', '2026-12-22').faellig, '');
+// Daueraufträge (erfunden)
+var G = { id: 'g', name: 'Gehalt', betrag: 1000, ab: '2027-01-07', monate: 1, kat: 'entnahme', folgeAb: '2027-02-07', folgeBetrag: 1500 };
+var MI = { id: 'm', name: 'Miete', betrag: 800, ab: '2026-12-31', monate: 1, kat: 'miete' };
+ist('Termine mit Änderung', H.dauerTermine(G, '2027-01-01', '2027-03-31').map(function (x) { return x.am + ':' + x.betrag; }), ['2027-01-07:1000', '2027-02-07:1500', '2027-03-07:1500']);
+ist('Monatsende', H.dauerTermine(MI, '2027-01-01', '2027-03-31').map(function (x) { return x.am; }), ['2027-01-31', '2027-02-28', '2027-03-31']);
+ist('vierteljährlich', H.dauerTermine(Object.assign({}, MI, { monate: 3 }), '2027-01-01', '2027-07-31').length, 2);
+ist('Änderung', H.dauerAenderung(G), { nach: '2027-01-07', ab: '2027-02-07', faellig: '2027-01-31', betrag: 1500 });
+var bu = function (id, d, b, k) { return { id: id, datum: d, betrag: b, kat: k }; };
+var pr = function (l, ref) { return H.dauerPruefen({ auftraege: [G, MI], buchungen: l, von: '2026-12-01', ref: ref }).map(function (x) { return x.art + ':' + x.name + ':' + x.wirkung; }); };
+ist('ausgeführt, durch Feiertag verschoben', pr([bu(1, '2027-01-04', -800, 'miete'), bu(2, '2027-01-07', -1000, 'entnahme')], '2027-01-20'), []);
+ist('fehlt', pr([bu(2, '2027-01-07', -1000, 'entnahme')], '2027-01-20'), ['dauer-fehlt:Miete:800']);
+ist('Frist läuft noch', pr([bu(1, '2027-01-04', -800, 'miete')], '2027-01-10'), []);
+ist('alter Betrag nach Änderung', pr([bu(1, '2027-01-04', -800, 'miete'), bu(2, '2027-01-07', -1000, 'entnahme'), bu(3, '2027-01-29', -800, 'miete'), bu(4, '2027-02-08', -1000, 'entnahme')], '2027-02-20'), ['dauer-betrag:Gehalt:500']);
+ist('Kategorie aus Auftrag', [H.dauerKat([G, MI], bu(1, '2027-01-08', -1000)), H.dauerKat([G, MI], bu(1, '2027-01-20', -1000)), H.dauerKat([G, MI], bu(1, '2027-01-08', 1000))], ['entnahme', '', '']);
+var kv = H.kontoVorschau({ stand: 2000, standAm: '2026-12-20', heute: '2026-12-22', bis: '2027-01-31', posten: [{ am: '2026-12-21', betrag: -100 }, { am: '2026-12-31', betrag: -800 }, { am: '2027-01-02', betrag: 3000 }, { am: '2027-01-07', betrag: -1000 }, { am: '2026-12-19', betrag: -999 }, { am: '2027-02-05', betrag: -999 }] });
+ist('Vorschau', [kv.jetzt, kv.tief, kv.ende], [1900, { am: '2026-12-31', saldo: 1100 }, 3100]);
+ist('Zeile lesen', H.dauerLesen('07.01. Gehalt 2.700 €, ab 07.02. 3.500 €', '2026-12-23'), { folgeAb: '2027-02-07', folgeBetrag: 3500, betrag: 2700, name: 'Gehalt', ab: '2027-01-07' });
+ist('Zeile mit Cent', H.dauerLesen('28.12. Praxis Miete 1.655,67', '2026-12-23'), { folgeAb: '', folgeBetrag: 0, betrag: 1655.67, name: 'Praxis Miete', ab: '2026-12-28' });
+ist('ohne Betrag', H.dauerLesen('28.12. Miete', '2026-12-23'), null);
+ist('ohne Datum', H.dauerLesen('Miete 500 €', '2026-12-23'), null);
 console.log(ok + ' Prüfungen bestanden' + (fehler ? ', ' + fehler + ' Fehler' : ''));
 process.exit(fehler ? 1 : 0);
