@@ -108,7 +108,7 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - **Steuer:** Tagesgeld und Monatsrate gegen die Vorauszahlungen der nächsten zwölf Monate und die erwartete Nachzahlung (Schätzung oder eigener Wert).
 - **Eigenkapital:** ab dem 15. des ersten Quartalsmonats Kontostand minus Puffer; davor der Plan aus dem Monatsrest. Eine eingetragene Umbuchung erhöht den Geldmarkt-ETF.
 - **To-dos:** automatisch (Umbuchung, Vorauszahlung, KV-Bescheid, geplante Einmalzahlungen) und eigene, auch mehrere Zeilen auf einmal und mit Datum am Anfang („31.03. Antrag abschicken“).
-- **Quartalsrückblick** in fünf Karten, **Meilensteine**, Bilder, die sich füllen (Glas, Haus). Bewegungen entfallen, wenn das Gerät weniger Bewegung wünscht.
+- **Quartalsrückblick** in fünf Karten, Meilensteine, Bilder, die sich füllen (Glas, Haus). Bewegungen entfallen, wenn das Gerät weniger Bewegung wünscht.
 - **Ruhigere Bereiche:** KVN-Quartale eingeklappt; Altersvorsorge und Eigenkapital zeigen Ergebnis und Angaben in einer Karte; Formulare der Gesamtsicht hinter „ändern“; leere Planung ohne Null-Diagramm.
 - **Behoben:** Der Sparhinweis unter „Steuer“ berücksichtigt jetzt die eingetragene Rücklage.
 - Rechenkern `heute.js`, Prüffälle: `node tests/heute.test.js` (nur erfundene Daten).
@@ -123,3 +123,7 @@ Tarif § 32a EStG 2026, Soli-Freigrenze 20.350 €, Höchstbetrag Altersvorsorge
 - Lastschriften mit mindestens drei gleichmäßigen Buchungen (monatlich, viertel- oder halbjährlich, jährlich) stehen im Blatt „Geschäftskonto“ neben den Daueraufträgen: Betrag, nächster Termin, letzte Abbuchungen. Hinterlegte Daueraufträge haben Vorrang.
 - Gekündigte lassen sich aus der Vorschau nehmen und wieder einplanen.
 - „Als Nächstes“ zeigt Abgänge ab 100 € einzeln und fasst kleinere zusammen.
+
+## 2.3.0 – Meilensteine selbst eintragen
+- Die App vergibt keine Meilensteine mehr. Sie schlägt welche vor (Geldmarkt-ETF, Aktien-ETF, Quartal, Steuer, Immobilie); erreicht ist einer erst mit eigenem Datum und, wenn es passt, Betrag. Eigene Meilensteine sind möglich, Vorschläge lassen sich ausblenden. Früher automatisch vergebene werden entfernt.
+- Fortschrittsbalken und Haus richten sich nach dem selbst eingetragenen Stand (Geldmarkt-ETF, Aktien-ETF), nicht nach Planwerten.

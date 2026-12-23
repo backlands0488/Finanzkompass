@@ -30,7 +30,7 @@
     if (b.kat === 'ausfall' || b.kat === 'privat') return true;
     return b.kat !== 'kvn' && b.kat !== 'untervermietung' && gruppe(b.kat) !== 'privat' && RE_RECHNUNG.test(b.text || '');
   }
-  var APP_VERSION = '2.2.1';
+  var APP_VERSION = '2.3.0';
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
   var esc = function (s) {
@@ -139,7 +139,8 @@
   // Seite „Heute“: eingetippte Kontostände, Schwellen, To-dos und Umbuchungen
   function heuteStandard() {
     return { start: isoHeute(), konto: { wert: 0, am: '' }, tagesgeld: { wert: 0, am: '' }, puffer: 0, steuerRate: 0, nachzahlung: '',
-      schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], msStart: false, dauer: [], dauerAus: false, abbuchungAus: {} };
+      schwelleP: 0.25, schwelleE: 50, gross: 200, gesehen: {}, erledigt: {}, todos: [], umbuchungen: [], dauer: [], dauerAus: false, abbuchungAus: {},
+      erreicht: [], vorschlagWeg: {}, geldmarktAm: '', aktien: { wert: 0, am: '' } };
   }
   function ekStandard() {
     return { ansicht: 'real', kaufjahr: new Date().getFullYear() + 6, kaufpreis: 0, preissteigerung: 0.02, grest: 0.05, notar: 0.015, makler: 0.0357, ekQuote: 0.2,
@@ -170,7 +171,9 @@
     d.eigenkapital = Object.assign(base.eigenkapital, d.eigenkapital);
     d.gesamt = Object.assign(base.gesamt, d.gesamt);
     d.lebensplan = Object.assign(base.lebensplan, d.lebensplan);
-    d.heute = Object.assign(base.heute, d.heute);
+    d.heute = Object.assign(base.heute, d.heute); delete d.heute.msStart;
+    // Bis 2.2 vergab die App Meilensteine selbst, auch aus Planwerten; seit 2.3 trägt man sie selbst ein
+    Object.keys(d.meilensteine || {}).forEach(function (k) { if (/^(ek-|fundament|umb-|steuer-gedeckt-|ziel-)/.test(k)) delete d.meilensteine[k]; });
     if (!Array.isArray(d.lebensplan.ereignisse)) d.lebensplan.ereignisse = [];
     if (!Array.isArray(d.eigenkapital.einmal)) d.eigenkapital.einmal = [];
     // bis 1.16: nach62 ja/nein
@@ -1038,7 +1041,7 @@
       ring([{ wert: z.bedarf > 0 ? z.bezahlt / z.bedarf : 0, farbe: 'var(--teil-steuer)' }, { wert: z.bedarf > 0 ? z.gedecktR / z.bedarf : 0, farbe: 'var(--accent)' }],
         Math.round(Math.min(1, z.quote) * 100) + ' %', 'gedeckt');
     if (A.vergangen) h += '<div class="kzeile">' + eur(A.R.gesamt) + ' im Jahr</div>';
-    else if (z.quote >= 0.995) { h += '<div class="kzeile"><span class="haken">✓</span> gut vorgesorgt</div>'; if (z.bedarf > 0 && A.Y === new Date().getFullYear()) meilenstein('steuer-gedeckt-' + A.Y, 'Steuer ' + A.Y + ' ist voll gedeckt – gut vorgesorgt.'); }
+    else if (z.quote >= 0.995) { h += '<div class="kzeile"><span class="haken">✓</span> gut vorgesorgt</div>'; }
     else h += '<div class="kzeile">noch <b>' + eur(luecke / A.monateRest) + '</b> / Monat</div>';
     return '<div class="card k-steuer halb tippbar" data-act="karte-blatt" data-k="steuer" role="button" tabindex="0" aria-label="Steuerrücklage im Detail">' + h + '</div>';
   }
@@ -1052,12 +1055,11 @@
       h += '<div class="kgross">' + (diff >= 0 ? '+' : '−') + eur(Math.abs(diff)) + '</div><div class="kzeile">' + (diff >= 0 ? 'über' : 'unter') + ' ' + (z.quelle === 'ziel' ? 'Ziel' : 'Vorjahr') + '</div>' +
         '<div class="kursbar"><i style="width:' + (anteil * 100).toFixed(1) + '%"></i>' + (!A.vergangen && A.t < 1 ? '<em style="left:' + (soll * 100).toFixed(1) + '%"></em>' : '') + '</div>' +
         '<div class="kzeile klein">' + (z.quelle === 'ziel' ? 'Ziel ' : 'Vorjahr ') + eur(z.wert) + '</div>';
-      if (z.quelle === 'ziel' && ist >= z.wert) meilenstein('ziel-' + A.Y, 'Gewinnziel ' + A.Y + ' erreicht. Schön!');
     }
     return '<div class="card k-kurs halb tippbar" data-act="karte-blatt" data-k="kurs" role="button" tabindex="0" aria-label="Kurs im Detail">' + h + '</div>';
   }
   function karteBlattInhalt(k) {
-    var B = { 'h-monat': blattMonat, 'h-abw': blattAbw, 'h-steuer': blattSteuer, 'h-ek': blattEk, 'h-stand': blattStand, 'h-umb': blattUmb, 'h-meilen': blattMeilen, 'h-dauer': blattDauer, 'h-dauer1': blattDauer1, 'h-abb': blattAbbuchung };
+    var B = { 'h-monat': blattMonat, 'h-abw': blattAbw, 'h-steuer': blattSteuer, 'h-ek': blattEk, 'h-stand': blattStand, 'h-umb': blattUmb, 'h-meilen': blattMeilen, 'h-dauer': blattDauer, 'h-dauer1': blattDauer1, 'h-abb': blattAbbuchung, 'h-ms': blattMs };
     if (B[k]) return B[k]();
     var A = auswertung(ui.jahr);
     return k === 'steuer' ? antwortSteuer(A) : antwortKurs(A);
@@ -1089,7 +1091,6 @@
       h += '<p class="satz">' + (A.R.offenGesamt > 0 ? 'Laut Rechnung sind noch etwa <b>' + eur(A.R.offenGesamt) + '</b> offen (Nachzahlung mit dem Bescheid).' : A.R.offenGesamt < 0 ? 'Voraussichtlich gibt es <b>' + eur(-A.R.offenGesamt) + '</b> zurück.' : 'Alles bezahlt.') + '</p>';
     } else if (quote >= 0.995) {
       h += '<p class="satz"><span class="haken">✓</span> <b>Gut vorgesorgt.</b> Alles bezahlt oder zurückgelegt.</p>';
-      if (aktuell && bedarf > 0) meilenstein('steuer-gedeckt-' + A.Y, 'Steuer ' + A.Y + ' ist voll gedeckt – gut vorgesorgt.');
     } else {
       var luecke = offen - gedecktR;
       h += '<p class="satz">Es fehlen noch <b>' + eur(luecke) + '</b> – das sind <b>' + eur(luecke / A.monateRest) + ' pro Monat</b> bis Jahresende.</p>';
@@ -1123,7 +1124,6 @@
     } else {
       h += '<p class="satz">Hochrechnung ' + eur(prog) + ' – <b>' + eur(-diff) + ' unter</b> ' + (z.quelle === 'ziel' ? 'deinem Ziel' : 'dem Vorjahr') + (sitz ? ', das entspricht etwa ' + sitz + ' Sitzungen' : '') + '.</p>';
     }
-    if (z.quelle === 'ziel' && ist >= z.wert) meilenstein('ziel-' + Y, 'Gewinnziel ' + Y + ' erreicht. Schön!');
     if (!A.vergangen && A.t < 1) h += '<p class="muted small">Der Strich zeigt, wo du heute bei gleichmäßigem Verlauf stündest. KV-Zahlungen kommen quartalsweise, daher schwankt das.</p>';
     return h + zielFeld + '</div>';
   }
@@ -1634,9 +1634,9 @@
   }
   function q0(q) { return Heute.quartalVon(q).slice(0, 7); }
   function hausStand() {
-    var k = D.eigenkapital, not = nz(k.notgroschen), kap = nz(k.kapital), ziel = 0;
+    var k = D.eigenkapital, ok = !!D.heute.geldmarktAm, not = nz(k.notgroschen), kap = ok ? nz(k.kapital) : 0, ziel = 0; // ohne eingetragenen Stand bleibt das Haus leer
     if (nz(k.kaufpreis)) ziel = Vorsorge.eigenkapital(ekEingabe(), { heute: new Date(), inflation: D.settings.inflation, kist: D.settings.kistSatz, S: window.Steuer, _intern: true }).ziel;
-    return { kapital: kap, not: not, ziel: ziel, fundament: not ? Math.min(1, kap / not) : 1, haus: ziel ? Math.max(0, Math.min(1, (kap - not) / ziel)) : 0 };
+    return { ok: ok, kapital: kap, not: not, ziel: ziel, fundament: not ? Math.min(1, kap / not) : 1, haus: ziel ? Math.max(0, Math.min(1, (kap - not) / ziel)) : 0 };
   }
 
   // Bilder, die sich füllen
@@ -1875,37 +1875,22 @@
   }
 
   // ---------------------------------------------------------------- Meilensteine
-  var EK_STUFEN = [5000, 10000, 25000, 50000, 75000, 100000, 125000, 150000, 200000];
-  function meilensteine() {
-    var h = hausStand(), l = [];
-    EK_STUFEN.forEach(function (s) { l.push({ k: 'ek-' + s, t: eur(s) + ' im Geldmarkt-ETF', an: h.kapital >= s, rest: s - h.kapital, art: 'ek' }); });
-    if (h.not) l.push({ k: 'fundament', t: 'Notreserve voll – das Fundament steht', an: h.kapital >= h.not, rest: h.not - h.kapital, art: 'not' });
-    [1, 4, 8, 12].forEach(function (n) { l.push({ k: 'umb-' + n, t: n === 1 ? 'Erste Quartals-Umbuchung' : n + ' Umbuchungen in Folge', an: umbSerie() >= n, art: 'umb' }); });
-    Object.keys(D.meilensteine).forEach(function (k) {
-      var m;
-      if ((m = /^quartal-(.+)$/.exec(k))) l.push({ k: k, t: qName(m[1], true) + ': alle To-dos erledigt', an: true, art: 'q' });
-      if ((m = /^steuer-gedeckt-(\d+)$/.exec(k))) l.push({ k: k, t: 'Steuer ' + m[1] + ' voll gedeckt', an: true, art: 'st' });
-      if ((m = /^ziel-(\d+)$/.exec(k))) l.push({ k: k, t: 'Gewinnziel ' + m[1] + ' erreicht', an: true, art: 'z' });
-    });
-    return l;
+  // Die App schlägt nur vor. Erreicht ist ein Meilenstein erst, wenn er mit Datum (und Betrag) eingetragen wurde.
+  var MS_GRUPPE = { gm: 'Geldmarkt-ETF', ae: 'Aktien-ETF', qu: 'Quartal', st: 'Steuer', im: 'Immobilie' };
+  function msVorschlaege() {
+    var not = nz(D.eigenkapital.notgroschen), y = +isoHeute().slice(0, 4), l = [];
+    var gm = [5000, 10000, 25000, 50000, 75000, 100000, 150000].filter(function (w) { return w !== not; }).map(function (w) { return { k: 'gm-' + w, g: 'gm', t: eur(w) + ' im Geldmarkt-ETF', ziel: w }; });
+    if (not) gm.push({ k: 'gm-not', g: 'gm', t: 'Notreserve voll', ziel: not });
+    l = gm.sort(function (a, b) { return a.ziel - b.ziel; });
+    l.push({ k: 'ae-start', g: 'ae', t: 'ETF-Sparplan gestartet' });
+    [25000, 50000, 100000, 250000].forEach(function (w) { l.push({ k: 'ae-' + w, g: 'ae', t: eur(w) + ' im Aktien-ETF', ziel: w }); });
+    l.push({ k: 'qu-1', g: 'qu', t: 'Erste Quartals-Umbuchung' }, { k: 'qu-4', g: 'qu', t: 'Vier Quartale in Folge umgebucht' });
+    [y - 1, y].forEach(function (j) { if (hatJahr(j)) l.push({ k: 'st-' + j, g: 'st', t: 'Alle Vorauszahlungen ' + j + ' bezahlt' }); });
+    l.push({ k: 'im-ziel', g: 'im', t: 'Eigenkapital fürs Haus beisammen' }, { k: 'im-kauf', g: 'im', t: 'Eigene Immobilie gekauft' });
+    return l.filter(function (v) { return !D.heute.vorschlagWeg[v.k] && !D.heute.erreicht.some(function (e) { return e.k === v.k; }); });
   }
-  function umbSerie() { var q = D.heute.umbuchungen.map(function (u) { return u.q; }).sort(), n = 0, max = 0; q.forEach(function (x, i) { n = i && Heute.quartalPlus(q[i - 1], 1) === x ? n + 1 : 1; max = Math.max(max, n); }); return max; }
-  // Neu Erreichtes vermerken; bei mehreren auf einmal wird nur das größte gemeldet
-  function meilensteinePruefen() {
-    var neu = meilensteine().filter(function (m) { return m.an && !D.meilensteine[m.k]; }); if (!neu.length) return;
-    neu.forEach(function (m) { D.meilensteine[m.k] = isoHeute(); });
-    var erstes = !D.heute.msStart; D.heute.msStart = true;
-    if (erstes) { setTimeout(function () { save(true); }, 300); return; }
-    // Ein Hinweis mit „Rückgängig“ bleibt erst stehen; danach zählt nur, was dann noch gilt
-    var melden = function () {
-      if ($('.toast button')) { setTimeout(melden, 800); return; }
-      var da = neu.filter(function (m) { return D.meilensteine[m.k]; }); save(true); if (!da.length) return;
-      var m = da.filter(function (x) { return x.art === 'not'; })[0] || da.filter(function (x) { return x.art === 'ek'; }).pop() || da[0];
-      toast('Meilenstein: ' + m.t); konfetti();
-    };
-    setTimeout(melden, 700);
-  }
-  function naechsterMeilenstein() { return meilensteine().filter(function (m) { return !m.an && m.rest > 0; }).sort(function (a, b) { return a.rest - b.rest; })[0]; }
+  function msStand(g) { var H = D.heute; return g === 'gm' && H.geldmarktAm ? nz(D.eigenkapital.kapital) : g === 'ae' && H.aktien.am ? nz(H.aktien.wert) : null; }
+  function msNaechste() { var da = {}; return msVorschlaege().filter(function (v) { if (da[v.g]) return false; da[v.g] = 1; return true; }); }
 
   // ---------------------------------------------------------------- Seite
   function einrichten() { var H = D.heute; return !H.konto.am || !H.tagesgeld.am || !(nz(H.puffer) > 0) || !(nz(H.steuerRate) > 0); }
@@ -1963,16 +1948,15 @@
 
     // 5. To-dos, darunter Rückblick und Meilensteine
     h += karteTodos();
-    var rq = rueckblickQuartal(), ms = meilensteine(), na = naechsterMeilenstein();
+    var rq = rueckblickQuartal(), na = msNaechste()[0], naS = na ? msStand(na.g) : null;
     if (rq) h += '<button class="card halb h-klein" data-act="story" data-q="' + rq + '"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M3.5 6v12M20.5 6v12"/></svg><span><b>Rückblick ' + qName(rq) + '</b><small>fünf Karten</small></span></button>';
-    h += '<button class="card ' + (rq ? 'halb' : 'breit') + ' h-klein" data-act="h-blatt" data-k="meilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>' + ms.filter(function (m) { return m.an; }).length + ' Meilensteine</b><small>' + (na ? 'noch ' + eur(na.rest) + ' bis zum nächsten' : 'alle ansehen') + '</small></span></button>';
+    h += '<button class="card ' + (rq ? 'halb' : 'breit') + ' h-klein" data-act="h-blatt" data-k="meilen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>Meilensteine</b><small>' + (na && na.ziel && naS !== null && naS < na.ziel ? 'noch ' + eur(na.ziel - naS) + ' bis ' + eur(na.ziel) : D.heute.erreicht.length ? D.heute.erreicht.length + ' erreicht' : 'Vorschläge ansehen') + '</small></span></button>';
     h += '</div>';
-    meilensteinePruefen();
     return h;
   }
 
   // ---------------------------------------------------------------- Blätter der Seite „Heute“
-  var BLATT_TITEL = { steuer: 'Steuerrücklage', kurs: 'Kurs', 'h-monat': 'Rein und raus', 'h-abw': 'Anders als sonst', 'h-steuer': 'Lege ich genug zurück?', 'h-ek': 'Eigenkapital', 'h-stand': 'Kontostände', 'h-umb': 'Überschuss umbuchen', 'h-meilen': 'Meilensteine', 'h-dauer': 'Geschäftskonto', 'h-dauer1': 'Dauerauftrag', 'h-abb': 'Abbuchung' };
+  var BLATT_TITEL = { steuer: 'Steuerrücklage', kurs: 'Kurs', 'h-monat': 'Rein und raus', 'h-abw': 'Anders als sonst', 'h-steuer': 'Lege ich genug zurück?', 'h-ek': 'Eigenkapital', 'h-stand': 'Kontostände', 'h-umb': 'Überschuss umbuchen', 'h-meilen': 'Meilensteine', 'h-dauer': 'Geschäftskonto', 'h-dauer1': 'Dauerauftrag', 'h-abb': 'Abbuchung', 'h-ms': 'Meilenstein' };
   function hBlatt(k) { if (k === 'monat') ui.hMonat = null; karteBlatt('h-' + k); }
   function standFeld(pfad, o, label, hilfe) { return '<label class="fz"><span>' + label + '<small>' + (o.am ? 'Stand ' + tagKurz(o.am) : hilfe) + '</small></span><input type="number" step="any" inputmode="decimal" data-bind="' + pfad + '" value="' + (o.am ? o.wert : '') + '" placeholder="€"></label>'; }
   function standFelder() {
@@ -2026,26 +2010,31 @@
   function standFeldNurSteuer() { var H = D.heute; return '<div class="fzgruppe" style="margin-top:12px">' + standFeld('heute.tagesgeld.wert', H.tagesgeld, 'Steuer-Tagesgeld', 'heutiger Stand, auch 0') + feldZeile('heute.steuerRate', nz(H.steuerRate) || '', 'Rücklage im Monat', 'Dauerauftrag, gerechnet zum 7.') + '</div>'; }
   function blattEk() {
     var E = ekLage(), h = E.haus, H = D.heute, s = '<div class="grossbild">' + hausBild(h) + '</div>';
-    if (h.not) s += '<p class="satz"><b>Fundament:</b> ' + eur(Math.min(h.kapital, h.not)) + ' von ' + eur(h.not) + ' Notreserve</p>';
-    if (h.ziel) s += '<p class="satz"><b>Haus:</b> ' + eur(Math.max(0, h.kapital - h.not)) + ' von ' + eur(h.ziel) + ' Eigenkapital <span class="muted">(in heutigem Geld)</span></p>';
+    if (!h.ok) s += '<p class="satz">Trag unten ein, wie viel <b>heute</b> im Geldmarkt-ETF liegt. Dann wächst hier dein Haus.</p>';
+    else if (h.not) s += '<p class="satz"><b>Fundament:</b> ' + eur(Math.min(h.kapital, h.not)) + ' von ' + eur(h.not) + ' Notreserve</p>';
+    if (h.ok && h.ziel) s += '<p class="satz"><b>Haus:</b> ' + eur(Math.max(0, h.kapital - h.not)) + ' von ' + eur(h.ziel) + ' Eigenkapital <span class="muted">(in heutigem Geld)</span></p>';
     if (E.u) s += '<p class="satz"><span class="haken">✓</span> Für ' + qName(E.q) + ' hast du ' + eur(E.u.betrag) + ' umgebucht.</p>';
     else if (E.fenster) {
       s += '<h3>Jetzt umbuchen</h3>' + '<div class="fzgruppe">' + standFeld('heute.konto.wert', H.konto, 'Geschäftskonto', 'Stand nach der Restzahlung') + feldZeile('heute.puffer', nz(H.puffer) || '', 'Puffer') + '</div>';
       if (E.moeglich !== undefined) s += '<p class="satz gr">Umbuchen kannst du <b>' + eur(E.moeglich) + '</b>.</p>';
       s += '<div class="btns"><button class="btn primary" data-act="h-blatt" data-k="umb">Umbuchung eintragen</button></div>';
     } else s += '<h3>Nächste Umbuchung</h3><p class="satz">Ab ' + tagKurz(E.ab) + ', sobald die Restzahlung der KV da ist: alles über ' + (nz(H.puffer) ? eur(nz(H.puffer)) : 'deinem Puffer') + '.' + (E.plan !== null ? ' Laut Plan sind es etwa <b>' + eur(Math.round(E.plan / 100) * 100) + '</b> im Quartal; was wirklich geht, zeigt dann dein Kontostand.' : '') + '</p>';
-    s += '<h3>Geldmarkt-ETF</h3><div class="fzgruppe">' + feldZeile('eigenkapital.kapital', D.eigenkapital.kapital, 'Heutiger Wert', 'wächst automatisch mit jeder Umbuchung') + '</div>';
+    s += '<h3>Geldmarkt-ETF</h3><div class="fzgruppe">' + geldmarktFeld() + '</div>';
     if (H.umbuchungen.length) s += '<div class="zliste">' + H.umbuchungen.slice().sort(function (a, b) { return a.q < b.q ? 1 : -1; }).slice(0, 8).map(function (u) { return '<div class="zrow"><span>' + qName(u.q, true) + '</span><b>+' + eur(u.betrag) + '</b></div>'; }).join('') + '</div>';
     return s + '<div class="btns"><button class="btn" data-tab="eigenkapital">Zum Eigenkapital-Plan</button></div>';
   }
+  function geldmarktFeld() { var am = D.heute.geldmarktAm; return feldZeile('eigenkapital.kapital', am ? D.eigenkapital.kapital : '', 'Geldmarkt-ETF', am ? 'Stand ' + tagKurz(am) + ' · jede Umbuchung kommt dazu' : 'heutiger Wert' + (nz(D.eigenkapital.kapital) ? ', bisher nur Planwert ' + eur(D.eigenkapital.kapital) : '')); }
   function umbQuartal() { var q = Heute.quartal(isoHeute()); return umbuchung(q) ? Heute.quartalPlus(q, 1) : ui.todoQ && ui.todoQ > q ? ui.todoQ : q; }
   function blattUmb() {
     var E = ekLage(), q = umbQuartal();
     return '<p class="satz">Wie viel hast du für ' + qName(q, true) + ' in den Geldmarkt-ETF umgebucht?</p><label class="f"><span>Betrag</span><input type="number" id="umb-betrag" class="grossfeld" step="any" inputmode="decimal" value="' + (E.moeglich ? Math.floor(E.moeglich) : '') + '" placeholder="€"></label>' +
+      (D.heute.geldmarktAm ? '' : '<label class="f"><span>So viel lag vorher schon im Geldmarkt-ETF</span><input type="number" id="umb-vorher" step="any" inputmode="decimal" placeholder="€"></label>') +
       '<div class="btns"><button class="btn primary" data-act="umb-ok">Eintragen</button><button class="btn" data-act="dlg-zu">Abbrechen</button></div>';
   }
   function umbuchungEintragen() {
     var b = nz($('#umb-betrag').value), q = umbQuartal(); if (!(b > 0)) { toast('Bitte einen Betrag eingeben'); return; }
+    var vor = $('#umb-vorher'); if (vor) { if (vor.value === '') { toast('Bitte auch den Stand vor der Umbuchung eingeben'); return; } D.eigenkapital.kapital = nz(vor.value); }
+    D.heute.geldmarktAm = isoHeute();
     D.heute.umbuchungen.push({ q: q, betrag: b, am: isoHeute() }); D.eigenkapital.kapital = Math.round((nz(D.eigenkapital.kapital) + b) * 100) / 100;
     if (D.heute.konto.am) D.heute.konto.wert = Math.round((nz(D.heute.konto.wert) - b) * 100) / 100;
     $('#dlg').close(); if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* ignorieren */ } }
@@ -2056,14 +2045,37 @@
     var u = umbuchung(q); if (!u) return;
     D.heute.umbuchungen = D.heute.umbuchungen.filter(function (x) { return x !== u; }); D.eigenkapital.kapital = Math.round((nz(D.eigenkapital.kapital) - u.betrag) * 100) / 100;
     if (D.heute.konto.am) D.heute.konto.wert = Math.round((nz(D.heute.konto.wert) + u.betrag) * 100) / 100;
-    meilensteine().forEach(function (m) { if (!m.an) delete D.meilensteine[m.k]; });
     save(); toast('Umbuchung ' + qName(q, true) + ' zurückgenommen');
   }
+  var FAHNE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg>';
+  function msZeile(v) {
+    var st = v.ziel ? msStand(v.g) : null, a = st === null ? null : Math.max(0, Math.min(1, st / v.ziel));
+    return '<div class="ms">' + FAHNE + '<span><b>' + esc(v.t) + '</b>' + (a === null ? '' : '<i class="msbar"><i style="width:' + (a * 100).toFixed(1) + '%"></i></i><small>' + (st >= v.ziel ? 'Stand ' + eur(st) + ' – erreicht? Dann trag es ein.' : eur(st) + ' von ' + eur(v.ziel)) + '</small>') + '</span><button class="btn small" data-act="ms-neu" data-k="' + esc(v.k) + '">Erreicht</button></div>';
+  }
   function blattMeilen() {
-    var l = meilensteine(), an = l.filter(function (m) { return m.an; }), offen = l.filter(function (m) { return !m.an; });
-    var next = {}; offen = offen.filter(function (m) { if (next[m.art]) return false; next[m.art] = 1; return true; });
-    var z = function (m) { return '<div class="ms' + (m.an ? ' an' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg><span><b>' + esc(m.t) + '</b>' + (m.an ? (D.meilensteine[m.k] ? '<small>' + datumDE(D.meilensteine[m.k]) + '</small>' : '') : m.rest > 0 ? '<small>noch ' + eur(m.rest) + '</small>' : '') + '</span></div>'; };
-    return (offen.length ? '<h3 class="mtitel">Als Nächstes</h3>' + offen.map(z).join('') : '') + (an.length ? '<h3>Erreicht</h3>' + an.slice().reverse().map(z).join('') : '');
+    var H = D.heute, next = msNaechste(), rest = msVorschlaege().filter(function (v) { return next.indexOf(v) < 0; }), an = H.erreicht.slice().sort(function (a, b) { return a.am < b.am ? 1 : -1; });
+    var h = '<div class="fzgruppe">' + geldmarktFeld() + feldZeile('heute.aktien.wert', H.aktien.am ? H.aktien.wert : '', 'Aktien-ETF', H.aktien.am ? 'Stand ' + tagKurz(H.aktien.am) : 'heutiger Wert laut Depot') + '</div>';
+    if (an.length) h += '<h3>Erreicht</h3>' + an.map(function (e) { return '<button class="ms an" data-act="ms-auf" data-k="' + esc(e.id) + '">' + FAHNE + '<span><b>' + esc(e.t) + '</b><small>' + datumDE(e.am) + '</small></span>' + (e.betrag === '' || e.betrag === null ? '' : '<b class="msb">' + betragText(+e.betrag) + '</b>') + '</button>'; }).join('');
+    if (next.length) h += '<h3>Als Nächstes</h3>' + next.map(msZeile).join('');
+    if (rest.length) h += '<details class="mehr innen" data-auf="h-ms"' + (ui.offen['h-ms'] ? ' open' : '') + '><summary><span>Weitere Vorschläge (' + rest.length + ')</span></summary><div class="mehrinhalt">' + rest.map(msZeile).join('') + '</div></details>';
+    return h + '<div class="btns"><button class="btn" data-act="ms-neu" data-k="">Eigenen Meilenstein eintragen</button></div><p class="muted small">Die App schlägt nur vor. Erreicht ist ein Meilenstein erst, wenn du ihn einträgst.</p>';
+  }
+  function blattMs() {
+    var m = ui.ms || {};
+    return '<label class="f"><span>Meilenstein</span><input type="text" id="ms-titel" value="' + esc(m.t || '') + '" placeholder="z. B. Erste Privatpatientin"></label>' +
+      '<label class="f"><span>Erreicht am</span><input type="date" id="ms-am" value="' + esc(m.am || '') + '" max="' + isoHeute() + '"></label>' +
+      '<label class="f"><span>Betrag (wenn es einen gibt)</span><input type="number" id="ms-betrag" step="any" inputmode="decimal" value="' + (m.betrag === 0 || m.betrag ? m.betrag : '') + '" placeholder="€"></label>' +
+      '<div class="btns"><button class="btn primary" data-act="ms-ok">' + (m.id ? 'Speichern' : 'Eintragen') + '</button>' + (m.id ? '<button class="btn danger" data-act="ms-weg">Löschen</button>' : m.k ? '<button class="btn" data-act="ms-aus">Vorschlag ausblenden</button>' : '') + '</div>';
+  }
+  function msSpeichern() {
+    var m = ui.ms || {}, t = $('#ms-titel').value.trim(), am = $('#ms-am').value, b = $('#ms-betrag').value;
+    if (!t) { toast('Bitte einen Namen eingeben'); return; }
+    if (!am) { toast('Bitte das Datum eingeben'); return; }
+    if (am > isoHeute()) { toast('Das Datum liegt in der Zukunft'); return; }
+    var neu = !m.id, e = neu ? { id: 'm' + uid(), k: m.k || '' } : D.heute.erreicht.filter(function (x) { return x.id === m.id; })[0];
+    e.t = t; e.am = am; e.betrag = b === '' ? '' : nz(b);
+    if (neu) D.heute.erreicht.push(e);
+    speicherStand++; hBlatt('meilen'); save(); if (neu) { konfetti(); toast('Eingetragen: ' + t); }
   }
   function todoBlatt(id) {
     var t = todoFinden(id); if (!t) return;
@@ -2100,7 +2112,8 @@
     k.push('<p class="sfrage">Das ging hinaus</p><p class="sgross">' + eur(S.aus) + '</p><div class="sbalken">' + t.map(function (x) { return '<div><span>' + x[0] + '</span><div><i class="' + x[2] + '" style="width:' + (Math.max(0, x[1]) / Math.max(1, S.aus) * 100).toFixed(1) + '%"></i></div><b>' + eur(x[1]) + '</b></div>'; }).join('') + '</div><p>Größte Posten: ' + top.map(function (x) { return esc(katName(x)); }).join(', ') + '.' + (hon ? ' Das entspricht dem Honorar von etwa <b>' + Math.round(S.aus / hon) + ' Sitzungen</b>.' : '') + '</p>');
     k.push('<p class="sfrage">Das blieb übrig</p><p class="sgross">' + (S.rest < 0 ? '−' : '') + eur(Math.abs(S.rest)) + '</p><p>nach Praxis, Steuer und Vorsorge – für dein Leben und deine Pläne.</p>');
     var u = umbuchung(q), h = hausStand();
-    k.push('<p class="sfrage">Dein Haus</p><div class="grossbild">' + hausBild(h) + '</div><p class="sgross klein">' + (u ? '+' + eur(u.betrag) : eur(h.kapital)) + '</p><p>' + (u ? 'umgebucht in ' + qName(q) + '. Im Geldmarkt-ETF liegen jetzt ' + eur(h.kapital) + '.' : 'liegen heute im Geldmarkt-ETF.') + (h.not && h.kapital < h.not ? ' Bis das Fundament steht, fehlen noch ' + eur(h.not - h.kapital) + '.' : '') + '</p>');
+    if (!h.ok) k.push('<p class="sfrage">Dein Haus</p><div class="grossbild">' + hausBild(h) + '</div><p>Trag auf der Seite „Heute“ unter Eigenkapital ein, wie viel im Geldmarkt-ETF liegt. Dann wächst hier dein Haus.</p>');
+    else k.push('<p class="sfrage">Dein Haus</p><div class="grossbild">' + hausBild(h) + '</div><p class="sgross klein">' + (u ? '+' + eur(u.betrag) : eur(h.kapital)) + '</p><p>' + (u ? 'umgebucht in ' + qName(q) + '. Im Geldmarkt-ETF liegen jetzt ' + eur(h.kapital) + '.' : 'liegen heute im Geldmarkt-ETF.') + (h.not && h.kapital < h.not ? ' Bis das Fundament steht, fehlen noch ' + eur(h.not - h.kapital) + '.' : '') + '</p>');
     var heute = isoHeute(), nq = Heute.quartal(heute), kommend = todosFuer(nq).concat(todosFuer(Heute.quartalPlus(nq, 1))).filter(function (x) { return !x.ab; }).slice(0, 3), al = todosFuer(q), n = al.filter(function (x) { return x.ab; }).length;
     k.push('<p class="sfrage">Und jetzt?</p>' + (al.length ? '<p class="sgross klein">' + n + ' von ' + al.length + ' To-dos erledigt</p>' : '') + (kommend.length ? '<p>Als Nächstes:</p><ul class="sliste">' + kommend.map(function (x) { return '<li>' + (x.faellig ? '<b>' + tagKurz(x.faellig) + '</b> ' : '') + esc(x.text) + '</li>'; }).join('') + '</ul>' : '<p>Nichts offen. Genieß es.</p>'));
     return k;
@@ -3493,6 +3506,11 @@
       case 'dauer-aus': D.heute.dauerAus = true; save(); toast('Du findest sie unter Einstellungen → Heute-Seite.'); break;
       case 'dauer-auf': ui.dauerId = a.dataset.k; hBlatt('dauer1'); break;
       case 'dauer-weg': D.heute.dauer = D.heute.dauer.filter(function (x) { return x.id !== a.dataset.k; }); speicherStand++; hBlatt('dauer'); save(); break;
+      case 'ms-neu': { var mv = msVorschlaege().filter(function (v) { return v.k === a.dataset.k; })[0]; ui.ms = mv ? { k: mv.k, t: mv.t } : {}; hBlatt('ms'); break; }
+      case 'ms-auf': ui.ms = Object.assign({}, D.heute.erreicht.filter(function (x) { return x.id === a.dataset.k; })[0]); hBlatt('ms'); break;
+      case 'ms-ok': msSpeichern(); break;
+      case 'ms-weg': D.heute.erreicht = D.heute.erreicht.filter(function (x) { return x.id !== ui.ms.id; }); speicherStand++; hBlatt('meilen'); save(); break;
+      case 'ms-aus': D.heute.vorschlagWeg[ui.ms.k] = 1; speicherStand++; hBlatt('meilen'); save(); break;
       case 'abb-auf': ui.abbKey = a.dataset.k; hBlatt('abb'); break;
       case 'abb-weg': D.heute.abbuchungAus[a.dataset.k] = isoHeute(); speicherStand++; hBlatt('dauer'); save(); break;
       case 'abb-an': delete D.heute.abbuchungAus[a.dataset.k]; save(); break;
@@ -3704,6 +3722,8 @@
       // Kontostände merken sich ihr Datum; Steuer-Tagesgeld und „Zurückgelegt für Steuern“ sind dieselbe Zahl
       if (el.dataset.bind === 'heute.konto.wert') D.heute.konto.am = isoHeute();
       if (el.dataset.bind === 'heute.tagesgeld.wert') { D.heute.tagesgeld.am = isoHeute(); D.ruecklage.betrag = nz(v); }
+      if (el.dataset.bind === 'eigenkapital.kapital') D.heute.geldmarktAm = isoHeute();
+      if (el.dataset.bind === 'heute.aktien.wert') D.heute.aktien.am = isoHeute();
       if (el.dataset.bind === 'ruecklage.betrag') { D.heute.tagesgeld.wert = nz(v); D.heute.tagesgeld.am = isoHeute(); }
       save(); return;
     }
