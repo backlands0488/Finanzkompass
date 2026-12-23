@@ -43,7 +43,7 @@ ist('Monat normal', lauf({ monate: [M(1, 1000), M(2, 1000), M(3, 1000), M(4, 120
 // To-dos
 ist('Datum', H.todoLesen('31.03. Antrag abschicken', '2026-12-22'), { text: 'Antrag abschicken', faellig: '2027-03-31' });
 ist('Datum mit Jahr', H.todoLesen('- bis 7.1.27: Auftrag ändern', '2026-12-22'), { text: 'Auftrag ändern', faellig: '2027-01-07' });
-ist('ohne Datum', H.todoLesen('3.500 € prüfen', '2026-12-22'), { text: '3.500 € prüfen', faellig: '' });
+ist('ohne Datum', H.todoLesen('3.000 € prüfen', '2026-12-22'), { text: '3.000 € prüfen', faellig: '' });
 ist('kein echtes Datum', H.todoLesen('31.02. xyz', '2026-12-22').faellig, '');
 // Daueraufträge (erfunden)
 var G = { id: 'g', name: 'Gehalt', betrag: 1000, ab: '2027-01-07', monate: 1, kat: 'entnahme', folgeAb: '2027-02-07', folgeBetrag: 1500 };
@@ -61,8 +61,8 @@ ist('alter Betrag nach Änderung', pr([bu(1, '2027-01-04', -800, 'miete'), bu(2,
 ist('Kategorie aus Auftrag', [H.dauerKat([G, MI], bu(1, '2027-01-08', -1000)), H.dauerKat([G, MI], bu(1, '2027-01-20', -1000)), H.dauerKat([G, MI], bu(1, '2027-01-08', 1000))], ['entnahme', '', '']);
 var kv = H.kontoVorschau({ stand: 2000, standAm: '2026-12-20', heute: '2026-12-22', bis: '2027-01-31', posten: [{ am: '2026-12-21', betrag: -100 }, { am: '2026-12-31', betrag: -800 }, { am: '2027-01-02', betrag: 3000 }, { am: '2027-01-07', betrag: -1000 }, { am: '2026-12-19', betrag: -999 }, { am: '2027-02-05', betrag: -999 }] });
 ist('Vorschau', [kv.jetzt, kv.tief, kv.ende], [1900, { am: '2026-12-31', saldo: 1100 }, 3100]);
-ist('Zeile lesen', H.dauerLesen('07.01. Gehalt 2.700 €, ab 07.02. 3.500 €', '2026-12-23'), { folgeAb: '2027-02-07', folgeBetrag: 3500, betrag: 2700, name: 'Gehalt', ab: '2027-01-07' });
-ist('Zeile mit Cent', H.dauerLesen('28.12. Praxis Miete 1.655,67', '2026-12-23'), { folgeAb: '', folgeBetrag: 0, betrag: 1655.67, name: 'Praxis Miete', ab: '2026-12-28' });
+ist('Zeile lesen', H.dauerLesen('07.01. Gehalt 1.100 €, ab 07.02. 1.300 €', '2026-12-23'), { folgeAb: '2027-02-07', folgeBetrag: 1300, betrag: 1100, name: 'Gehalt', ab: '2027-01-07' });
+ist('Zeile mit Cent', H.dauerLesen('28.12. Praxis Miete 1.234,56', '2026-12-23'), { folgeAb: '', folgeBetrag: 0, betrag: 1234.56, name: 'Praxis Miete', ab: '2026-12-28' });
 ist('ohne Betrag', H.dauerLesen('28.12. Miete', '2026-12-23'), null);
 ist('ohne Datum', H.dauerLesen('Miete 500 €', '2026-12-23'), null);
 console.log(ok + ' Prüfungen bestanden' + (fehler ? ', ' + fehler + ' Fehler' : ''));
